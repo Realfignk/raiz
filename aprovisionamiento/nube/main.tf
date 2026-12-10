@@ -38,6 +38,19 @@ variable "ssh_public_key" {
   type = string
 }
 
+variable "ssh_admin_cidrs" {
+  type        = set(string)
+  description = "IPv4 de salida del controlador Ansible y de los administradores autorizados, cada una con /32."
+  nullable    = false
+
+  validation {
+    condition = length(var.ssh_admin_cidrs) > 0 && alltrue([
+      for cidr in var.ssh_admin_cidrs : try(cidrnetmask(cidr) == "255.255.255.255", false)
+    ])
+    error_message = "Indica al menos una dirección IPv4 de administración en formato CIDR /32."
+  }
+}
+
 locals {
   prefix = "raiz-${var.equipo}-nube"
   tags = {
@@ -84,20 +97,22 @@ resource "azurerm_network_security_group" "nsg" {
 
   dynamic "security_rule" {
     for_each = [
-      { name = "HTTPS",     prio = 100, port = "443",   proto = "Tcp" },
-      { name = "HTTP",      prio = 105, port = "80",    proto = "Tcp" },
-      { name = "WireGuard", prio = 110, port = "51820", proto = "Udp" },
-      { name = "SSH",       prio = 120, port = "22",    proto = "Tcp" }
+      { name = "HTTPS", prio = 100, port = "443", proto = "Tcp", access = "Allow" },
+      { name = "HTTP", prio = 105, port = "80", proto = "Tcp", access = "Allow" },
+      { name = "WireGuard", prio = 110, port = "51820", proto = "Udp", access = "Allow" },
+      { name = "SSH", prio = 120, port = "22", proto = "Tcp", access = "Allow" },
+      { name = "SSH-Deny", prio = 125, port = "22", proto = "Tcp", access = "Deny" }
     ]
     content {
       name                       = security_rule.value.name
       priority                   = security_rule.value.prio
       direction                  = "Inbound"
-      access                     = "Allow"
+      access                     = security_rule.value.access
       protocol                   = security_rule.value.proto
       source_port_range          = "*"
       destination_port_range     = security_rule.value.port
-      source_address_prefix      = "*"
+      source_address_prefix      = security_rule.value.name == "SSH" ? null : "*"
+      source_address_prefixes    = security_rule.value.name == "SSH" ? var.ssh_admin_cidrs : null
       destination_address_prefix = "*"
     }
   }

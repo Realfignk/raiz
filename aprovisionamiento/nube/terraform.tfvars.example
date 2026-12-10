@@ -3,4 +3,6 @@ equipo                = "ID_DE_PRUEBA"
 responsable_matricula = "MATRICULA"
 fecha_expiracion      = "AAAA-MM-DD"
 ssh_public_key        = "ssh-ed25519 CLAVE_PUBLICA_DE_PRUEBA"
+# Sustituye la IP de documentación por la IPv4 de salida de Ansible y agrega las de administración.
+ssh_admin_cidrs       = ["203.0.113.10/32"]
 location              = "REGION_DE_PRUEBA"
