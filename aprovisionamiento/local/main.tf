@@ -192,11 +192,13 @@ resource "libvirt_domain" "ben_cor_dc01" {
             <xsl:apply-templates select="node()|@*"/>
           </xsl:copy>
         </xsl:template>
+      %{if var.win_cpu_model != null}
         <xsl:template match="/domain/cpu">
           <cpu mode="custom" match="exact">
-            <model fallback="allow">EPYC</model>
+            <model fallback="allow">${var.win_cpu_model}</model>
           </cpu>
         </xsl:template>
+      %{endif}
         <xsl:template match="/domain/on_crash">
           <on_crash>preserve</on_crash>
         </xsl:template>

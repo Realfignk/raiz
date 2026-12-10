@@ -24,6 +24,17 @@ variable "win_unattend_iso_path" {
   description = "Ruta de salida para la ISO de instalación desatendida, en el hipervisor"
 }
 
+variable "win_cpu_model" {
+  type        = string
+  default     = null
+  description = "Modelo de CPU de libvirt para Córdoba. Omite el valor para usar la CPU del host."
+
+  validation {
+    condition     = var.win_cpu_model == null || can(regex("^[A-Za-z0-9_.+-]+$", var.win_cpu_model))
+    error_message = "Usa un nombre de modelo de CPU de libvirt válido."
+  }
+}
+
 variable "libvirt_uri" {
   type        = string
   default     = "qemu:///system"

@@ -36,7 +36,7 @@ Completa los archivos privados que acabas de copiar.
 | Archivo | Valores |
 | --- | --- |
 | `.env` | `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID` y `ARM_SUBSCRIPTION_ID` del entorno de Azure. Conserva `ANSIBLE_PRIVATE_KEY_FILE=.raiz/id_ed25519`. |
-| `aprovisionamiento/local/terraform.tfvars` | Pega el contenido de la clave **pública** en `ssh_public_key`. Indica las rutas absolutas de las ISO Windows y VirtIO y una ruta nueva para `win_unattend_iso_path`, en un directorio escribible por el controlador y accesible para libvirt. Indica el URI y el pool del hipervisor aislado. |
+| `aprovisionamiento/local/terraform.tfvars` | Pega el contenido de la clave **pública** en `ssh_public_key`. Indica las rutas absolutas de las ISO Windows y VirtIO y una ruta nueva para `win_unattend_iso_path`, en un directorio escribible por el controlador y accesible para libvirt. Indica el URI y el pool del hipervisor aislado. Por defecto Windows usa la CPU del host. Si requiere un modelo específico, consulta `virsh domcapabilities` y usa `win_cpu_model`. |
 | `aprovisionamiento/nube/terraform.tfvars` | Usa la misma clave pública. Elige `equipo` con letras minúsculas y números, `responsable_matricula`, `fecha_expiracion`, `location`, una `public_dns_label` propia y las IPv4 autorizadas en `ssh_admin_cidrs`, cada una con `/32`. |
 
 El estado de OpenTofu se guarda en cada módulo local y contiene datos sensibles. Conserva una copia privada si necesitas poder destruir los recursos más adelante. La ISO de instalación desatendida contiene la contraseña inicial de Windows. Mantenla en el hipervisor dedicado y retírala cuando hayas desmontado el clon.

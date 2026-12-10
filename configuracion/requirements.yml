@@ -3,6 +3,8 @@ collections:
     version: "11.2.1"
   - name: community.docker
     version: "4.7.0"
+  - name: community.library_inventory_filtering_v1
+    version: "1.1.5"
   - name: ansible.posix
     version: "2.1.0"
   - name: ansible.windows
