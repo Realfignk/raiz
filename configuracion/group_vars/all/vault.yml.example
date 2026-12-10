@@ -15,6 +15,7 @@ vault_raiz_correo_pruebas:
 vault_raiz_keycloak_automation_secret: ""
 vault_raiz_ldap_bind_hash: ""  # Hash LDAP que corresponde a vault_raiz_ldap_bind_password.
 vault_raiz_ldap_bind_password: ""
+vault_raiz_samba_prueba_password: ""  # Contraseña inicial de raiz-smb-prueba en Coatepec.
 vault_raiz_sso_hash: ""  # Hash LDAP que corresponde a vault_raiz_sso_password.
 vault_raiz_sso_password: ""
 vault_wg_nube_private_key: ""

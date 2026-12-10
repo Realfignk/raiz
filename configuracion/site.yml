@@ -353,9 +353,15 @@
 - name: Configurar Correo y Almacenamiento RAID/NAS en Coatepec
   hosts: coatepec
   tasks:
-    - name: Instalar mdadm, Samba, NFS, Postfix, Dovecot y OpenDKIM
+    - name: Instalar mdadm, Samba y NFS
+      tags: [coatepec_nas]
       ansible.builtin.apt:
-        name: [mdadm, samba, nfs-kernel-server, postfix, dovecot-imapd, opendkim, opendkim-tools, postgresql-client]
+        name: [mdadm, samba, nfs-kernel-server]
+        state: present
+
+    - name: Instalar Postfix, Dovecot, OpenDKIM y el cliente PostgreSQL
+      ansible.builtin.apt:
+        name: [postfix, dovecot-imapd, opendkim, opendkim-tools, postgresql-client]
         state: present
 
     - name: Preparar y montar el NAS de Coatepec
@@ -455,13 +461,60 @@
                 state: mounted
 
     - name: Crear directorios de evidencias y respaldos
+      tags: [coatepec_nas]
       ansible.builtin.file:
         path: "/srv/nas/{{ item }}"
         state: directory
         mode: "0775"
       loop: [evidencias_lotes, respaldos_bd]
 
+    - name: Aprovisionar la cuenta de prueba de Samba
+      tags: [coatepec_nas]
+      block:
+        - name: Crear el grupo de lectura de evidencias
+          ansible.builtin.group:
+            name: calidad-exportacion
+            state: present
+
+        - name: Crear la identidad local de Samba sin acceso al sistema
+          ansible.builtin.user:
+            name: raiz-smb-prueba
+            groups: [calidad-exportacion]
+            append: true
+            create_home: false
+            shell: /usr/sbin/nologin
+            password_lock: true
+            state: present
+
+        - name: Consultar las cuentas locales de Samba
+          ansible.builtin.command: pdbedit --list
+          register: coatepec_cuentas_samba
+          changed_when: false
+          when: not ansible_check_mode
+
+        - name: Inicializar la contraseña durante el alta en Samba
+          when:
+            - not ansible_check_mode
+            - not (coatepec_cuentas_samba.stdout_lines | select('match', '^raiz-smb-prueba:') | list)
+          block:
+            - name: Comprobar que Vault contiene una contraseña utilizable
+              ansible.builtin.assert:
+                that:
+                  - vault_raiz_samba_prueba_password is defined
+                  - vault_raiz_samba_prueba_password is string
+                  - vault_raiz_samba_prueba_password | trim | length > 0
+                  - vault_raiz_samba_prueba_password.splitlines() == [vault_raiz_samba_prueba_password]
+                quiet: true
+                fail_msg: Defina vault_raiz_samba_prueba_password en Ansible Vault para dar de alta la cuenta.
+
+            - name: Crear la cuenta de prueba en la base de Samba
+              ansible.builtin.command:
+                argv: [smbpasswd, -s, -a, raiz-smb-prueba]
+                stdin: "{{ vault_raiz_samba_prueba_password }}\n{{ vault_raiz_samba_prueba_password }}"
+              no_log: true
+
     - name: Configurar recurso compartido Samba para clientes Windows y Linux
+      tags: [coatepec_nas]
       ansible.builtin.blockinfile:
         path: /etc/samba/smb.conf
         block: |
