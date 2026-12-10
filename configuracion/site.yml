@@ -136,6 +136,7 @@
           ZABBIX_DB_PASSWORD={{ vault_zabbix_db_pw }}
           MONITOREO_OIDC_SECRET={{ vault_monitoreo_oidc_secret }}
           MONITOREO_COOKIE_SECRET={{ vault_monitoreo_cookie_secret }}
+          RAIZ_NUBE_FQDN={{ raiz_nube_fqdn }}
 
     - name: Desplegar Keycloak y Zabbix Server en contenedores
       tags: [monitoreo_oidc]
@@ -228,7 +229,7 @@
             implicit_flow_enabled: false
             direct_access_grants_enabled: false
             redirect_uris:
-              - https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/oidc/callback
+              - "https://{{ raiz_nube_fqdn }}/oidc/callback"
             state: present
           no_log: true
         - name: Registrar cliente OIDC de monitoreo
@@ -246,7 +247,7 @@
             implicit_flow_enabled: false
             direct_access_grants_enabled: false
             redirect_uris:
-              - https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/monitoreo/oauth2/callback
+              - "https://{{ raiz_nube_fqdn }}/monitoreo/oauth2/callback"
             state: present
           no_log: true
 
@@ -573,6 +574,7 @@
           DB_PASSWORD={{ vault_db_pw }}
           OIDC_SECRET={{ vault_oidc_secret }}
           FLASK_SECRET_KEY={{ vault_flask_secret_key }}
+          RAIZ_NUBE_FQDN={{ raiz_nube_fqdn }}
 
     - name: Levantar stack Docker Compose del Portal de Trazabilidad y PostgreSQL
       community.docker.docker_compose_v2:

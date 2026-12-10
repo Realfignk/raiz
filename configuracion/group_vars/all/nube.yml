@@ -1,0 +1,2 @@
+---
+raiz_nube_fqdn: "{{ lookup('ansible.builtin.env', 'RAIZ_NUBE_FQDN', default=undef()) }}"

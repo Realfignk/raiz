@@ -38,6 +38,17 @@ variable "ssh_public_key" {
   type = string
 }
 
+variable "public_dns_label" {
+  type        = string
+  nullable    = false
+  description = "Etiqueta DNS disponible para la IP pública del entorno en Azure"
+
+  validation {
+    condition     = length(trimspace(var.public_dns_label)) > 0
+    error_message = "Indica una etiqueta DNS para la IP pública de Azure."
+  }
+}
+
 variable "ssh_admin_cidrs" {
   type        = set(string)
   description = "IPv4 de salida del controlador Ansible y de los administradores autorizados, cada una con /32."
@@ -124,7 +135,7 @@ resource "azurerm_public_ip" "pip" {
   location            = azurerm_resource_group.rg.location
   allocation_method   = "Static"
   sku                 = "Standard"
-  domain_name_label   = "raiz-e00-litoralcafe"
+  domain_name_label   = var.public_dns_label
   tags                = local.tags
 }
 
@@ -193,6 +204,10 @@ resource "azurerm_storage_container" "db_backups" {
 
 output "nube_public_ip" {
   value = azurerm_public_ip.pip.ip_address
+}
+
+output "nube_public_fqdn" {
+  value = azurerm_public_ip.pip.fqdn
 }
 
 output "storage_connection_string" {

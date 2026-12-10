@@ -8,10 +8,12 @@ from pathlib import Path
 import json
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from gevent import sleep
@@ -20,7 +22,6 @@ from gevent.pool import Pool
 from locust.env import Environment
 import requests
 
-PORTAL = "https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no"]
 DB = "sudo -n docker exec -i nube-db01 psql -XAtq -v ON_ERROR_STOP=1 -U raiz_user -d trazabilidad"
 ZBX = (
@@ -73,20 +74,20 @@ def huella(ip):
     return json.loads(sql(ip, DB, query))
 
 
-def registrar_semilla(session, ronda):
+def registrar_semilla(session, portal, ronda):
     existing = session.get(
-        PORTAL + API, params={"lote": ronda.lote_semilla, "planta": ronda.planta}, timeout=15,
+        portal + API, params={"lote": ronda.lote_semilla, "planta": ronda.planta}, timeout=15,
     )
     if existing.status_code != 200 or existing.json() != []:
         raise RuntimeError("El identificador de la corrida no está libre.")
-    response = session.post(PORTAL + API, json=datos_lote(ronda, ronda.lote_semilla), timeout=15)
+    response = session.post(portal + API, json=datos_lote(ronda, ronda.lote_semilla), timeout=15)
     if response.status_code != 201:
         raise RuntimeError(f"No se pudo crear el lote semilla (HTTP {response.status_code}).")
 
 
-def obtener_cookies(credencial):
+def obtener_cookies(portal, credencial):
     with requests.Session() as session:
-        iniciar_sesion(session, PORTAL, credencial["usuario"], credencial["clave"])
+        iniciar_sesion(session, portal, credencial["usuario"], credencial["clave"])
         return session.cookies.copy()
 
 
@@ -101,8 +102,8 @@ def resumir(entry):
     }
 
 
-def medir_etapa(users, seconds, cookies, ronda):
-    env = Environment(user_classes=[TrazabilidadUser], host=PORTAL, stop_timeout=12)
+def medir_etapa(portal, users, seconds, cookies, ronda):
+    env = Environment(user_classes=[TrazabilidadUser], host=portal, stop_timeout=12)
     env.carga_raiz = SimpleNamespace(
         ronda=ronda, cookies=[cookie.copy() for cookie in cookies[:users]],
         listas=0, errores_inicio=0, iniciar=Event(),
@@ -194,6 +195,7 @@ def manejar_senal(_signal, _frame):
 def main():
     parser = argparse.ArgumentParser(description="Mide consultas y altas HTTPS y retira los lotes de prueba.")
     parser.add_argument("--nube", required=True, help="IP SSH de la VM Azure de RAÍZ.")
+    parser.add_argument("--portal", required=True, help="Origen HTTPS del portal de RAÍZ.")
     parser.add_argument("--zabbix", default="10.10.1.10", help="IP SSH de la VM Zabbix de RAÍZ.")
     parser.add_argument("--niveles", nargs="+", type=int, default=[8, 24, 48, 84, 126, 168])
     parser.add_argument("--segundos", type=int, default=95)
@@ -205,6 +207,15 @@ def main():
         parser.error("Los niveles deben ser crecientes, positivos y las etapas de al menos cinco segundos.")
     if not all(re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip) for ip in (args.nube, args.zabbix)):
         parser.error("Indica direcciones IPv4 de laboratorio.")
+    portal = urlsplit(args.portal)
+    if portal.scheme != "https" or not portal.hostname or args.portal != f"https://{portal.hostname}":
+        parser.error("Indica la URL HTTPS del portal sin puerto ni ruta.")
+    try:
+        ips_portal = set(socket.gethostbyname_ex(portal.hostname)[2])
+    except socket.gaierror:
+        parser.error("No se pudo resolver el nombre público del portal.")
+    if ips_portal != {args.nube}:
+        parser.error("El nombre del portal debe resolver a la IP de la VM Azure que se valida y limpia por SSH.")
     if args.cuenta.stat().st_mode & 0o077:
         parser.error("El archivo de credenciales requiere permisos privados.")
     if args.salida.exists():
@@ -218,7 +229,7 @@ def main():
     baseline = huella(args.nube)
     inicio = time.time()
     resultados = {
-        "corrida": ronda.clave, "url": PORTAL, "inicial": baseline,
+        "corrida": ronda.clave, "url": args.portal, "inicial": baseline,
         "etapas": [], "telemetria_zabbix": [],
         "criterios": {"p95_get_ms": UMBRAL_GET, "p95_post_ms": UMBRAL_POST, "error_pct_menor_a": UMBRAL_ERROR},
     }
@@ -229,17 +240,17 @@ def main():
 
     try:
         with requests.Session() as session:
-            iniciar_sesion(session, PORTAL, credencial["usuario"], credencial["clave"])
-            registrar_semilla(session, ronda)
+            iniciar_sesion(session, args.portal, credencial["usuario"], credencial["clave"])
+            registrar_semilla(session, args.portal, ronda)
         cookies = []
         for users in args.niveles:
             print(f"Preparando {users} sesiones HTTPS para una etapa de {args.segundos} s.", flush=True)
             pool = Pool(4)
             try:
-                cookies.extend(pool.map(lambda _: obtener_cookies(credencial), range(users - len(cookies))))
+                cookies.extend(pool.map(lambda _: obtener_cookies(args.portal, credencial), range(users - len(cookies))))
             finally:
                 pool.kill()
-            stage = medir_etapa(users, args.segundos, cookies, ronda)
+            stage = medir_etapa(args.portal, users, args.segundos, cookies, ronda)
             resultados["etapas"].append(stage)
             guardar(resultados, args.salida)
             print(f"{users:>3} usuarios: {stage['solicitudes_por_segundo']} req/s, "

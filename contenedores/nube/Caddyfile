@@ -1,4 +1,4 @@
-raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com {
+{$RAIZ_NUBE_FQDN} {
 	route {
 		@keycloak path /auth/realms/litoralcafe /auth/realms/litoralcafe/* /auth/resources/*
 		handle @keycloak {

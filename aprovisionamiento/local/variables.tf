@@ -11,19 +11,35 @@ variable "win_admin_password" {
 
 variable "win2025_iso_path" {
   type        = string
-  default     = "/home/realf/libvirt-images/SERVER_EVAL_x64FRE_en-us.iso"
   description = "Ruta local a la ISO de Windows Server 2025"
 }
 
 variable "virtio_iso_path" {
   type        = string
-  default     = "/home/realf/libvirt-images/virtio-win.iso"
   description = "Ruta local a la ISO de drivers VirtIO"
 }
 
+variable "win_unattend_iso_path" {
+  type        = string
+  description = "Ruta de salida para la ISO de instalación desatendida, en el hipervisor"
+}
+
+variable "libvirt_uri" {
+  type        = string
+  default     = "qemu:///system"
+  description = "URI del hipervisor libvirt dedicado a este entorno"
+}
+
+variable "libvirt_pool" {
+  type        = string
+  default     = "default"
+  description = "Pool de almacenamiento de libvirt utilizado por este entorno"
+}
+
 locals {
+  win_unattend_iso = abspath(var.win_unattend_iso_path)
   linux_nodes = {
-    "hq-xal-srv01"  = { ip = "10.10.1.10",  ram = 2048, vcpu = 2 }
+    "hq-xal-srv01"  = { ip = "10.10.1.10", ram = 2048, vcpu = 2 }
     "ben-coa-srv01" = { ip = "10.10.17.10", ram = 1536, vcpu = 1 }
     "ben-hua-srv01" = { ip = "10.10.33.10", ram = 1024, vcpu = 1 }
   }

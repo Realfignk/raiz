@@ -7,7 +7,7 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
-      KC_HOSTNAME: "https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/auth"
+      KC_HOSTNAME: "https://${RAIZ_NUBE_FQDN:?Falta RAIZ_NUBE_FQDN}/auth"
       KC_PROXY_HEADERS: "xforwarded"
       KC_TRUSTSTORE_PATHS: /opt/keycloak/conf/truststores/raiz-ldap-ca.pem
     ports:
@@ -90,8 +90,8 @@ services:
       OAUTH2_PROXY_CLIENT_ID: monitoreo
       OAUTH2_PROXY_CLIENT_SECRET: ${MONITOREO_OIDC_SECRET:?Falta MONITOREO_OIDC_SECRET}
       OAUTH2_PROXY_COOKIE_SECRET: ${MONITOREO_COOKIE_SECRET:?Falta MONITOREO_COOKIE_SECRET}
-      OAUTH2_PROXY_OIDC_ISSUER_URL: https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/auth/realms/litoralcafe
-      OAUTH2_PROXY_REDIRECT_URL: https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/monitoreo/oauth2/callback
+      OAUTH2_PROXY_OIDC_ISSUER_URL: "https://${RAIZ_NUBE_FQDN:?Falta RAIZ_NUBE_FQDN}/auth/realms/litoralcafe"
+      OAUTH2_PROXY_REDIRECT_URL: "https://${RAIZ_NUBE_FQDN:?Falta RAIZ_NUBE_FQDN}/monitoreo/oauth2/callback"
       OAUTH2_PROXY_PROXY_PREFIX: /monitoreo/oauth2
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
       OAUTH2_PROXY_COOKIE_NAME: _raiz_monitoreo

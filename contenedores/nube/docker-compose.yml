@@ -26,8 +26,8 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://raiz_user:${DB_PASSWORD}@nube-db01:5432/trazabilidad
-      OIDC_ISSUER: https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/auth/realms/litoralcafe
-      OIDC_REDIRECT_URI: https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/oidc/callback
+      OIDC_ISSUER: "https://${RAIZ_NUBE_FQDN:?Falta RAIZ_NUBE_FQDN}/auth/realms/litoralcafe"
+      OIDC_REDIRECT_URI: "https://${RAIZ_NUBE_FQDN:?Falta RAIZ_NUBE_FQDN}/oidc/callback"
       FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:?Falta FLASK_SECRET_KEY}
       OIDC_CLIENT_ID: portal-trazabilidad
       OIDC_CLIENT_SECRET: ${OIDC_SECRET}
@@ -36,6 +36,8 @@ services:
     image: caddy:2-alpine
     container_name: nube-proxy
     restart: always
+    environment:
+      RAIZ_NUBE_FQDN: "${RAIZ_NUBE_FQDN:?Falta RAIZ_NUBE_FQDN}"
     ports:
       - "80:80"
       - "443:443"

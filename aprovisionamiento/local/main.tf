@@ -13,7 +13,7 @@ resource "libvirt_network" "raiz_net" {
 
 resource "libvirt_volume" "debian13_base" {
   name   = "debian-13-genericcloud-amd64.qcow2"
-  pool   = "default"
+  pool   = var.libvirt_pool
   source = "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2"
   format = "qcow2"
 }
@@ -21,7 +21,7 @@ resource "libvirt_volume" "debian13_base" {
 resource "libvirt_volume" "linux_root" {
   for_each       = local.linux_nodes
   name           = "${each.key}-root.qcow2"
-  pool           = "default"
+  pool           = var.libvirt_pool
   base_volume_id = libvirt_volume.debian13_base.id
   size           = 16106127360 # 15 GiB
 }
@@ -29,7 +29,7 @@ resource "libvirt_volume" "linux_root" {
 resource "libvirt_volume" "coa_raid_disks" {
   count  = 2
   name   = "ben-coa-raid-${count.index + 1}.qcow2"
-  pool   = "default"
+  pool   = var.libvirt_pool
   size   = 5368709120 # 5 GiB c/u
   format = "qcow2"
 }
@@ -37,7 +37,7 @@ resource "libvirt_volume" "coa_raid_disks" {
 resource "libvirt_cloudinit_disk" "linux_init" {
   for_each = local.linux_nodes
   name     = "${each.key}-init.iso"
-  pool     = "default"
+  pool     = var.libvirt_pool
 
   user_data = templatefile("${path.module}/templates/debian_user_data.yml.tftpl", {
     hostname       = each.key
@@ -63,8 +63,8 @@ resource "libvirt_domain" "linux_vm" {
   cloudinit = libvirt_cloudinit_disk.linux_init[each.key].id
 
   network_interface {
-    network_id     = libvirt_network.raiz_net.id
-    hostname       = each.key
+    network_id = libvirt_network.raiz_net.id
+    hostname   = each.key
   }
 
   disk {
@@ -89,7 +89,7 @@ resource "libvirt_domain" "linux_vm" {
 
 resource "libvirt_volume" "win_root" {
   name   = "ben-cor-dc01-root.qcow2"
-  pool   = "default"
+  pool   = var.libvirt_pool
   size   = 32212254720 # 30 GiB
   format = "qcow2"
 }
@@ -97,6 +97,7 @@ resource "libvirt_volume" "win_root" {
 resource "null_resource" "win_autounattend_iso" {
   triggers = {
     password_hash = sha256(var.win_admin_password)
+    iso_path      = local.win_unattend_iso
     template_hash = filesha256("${path.module}/templates/autounattend.xml.tftpl")
   }
 
@@ -104,6 +105,7 @@ resource "null_resource" "win_autounattend_iso" {
     interpreter = ["/bin/bash", "-c"]
 
     environment = {
+      ISO_DESTINO = local.win_unattend_iso
       RESPUESTA_B64 = base64encode(templatefile("${path.module}/templates/autounattend.xml.tftpl", {
         win_admin_password = replace(replace(var.win_admin_password, "&", "&amp;"), "<", "&lt;")
       }))
@@ -114,12 +116,12 @@ resource "null_resource" "win_autounattend_iso" {
       umask 077
 
       trabajo=$(mktemp -d)
-      trap 'rm -rf "$trabajo"' EXIT
+      temporal=""
+      trap 'rm -rf "$trabajo"; rm -f -- "$temporal"' EXIT
       mkdir "$trabajo/contenido"
 
       xml="$trabajo/contenido/Autounattend.xml"
       iso="$trabajo/respuesta.iso"
-      destino=/home/realf/libvirt-images/ben-cor-dc01-unattend.iso
 
       printf '%s' "$RESPUESTA_B64" | base64 --decode > "$xml"
       python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' "$xml"
@@ -128,8 +130,10 @@ resource "null_resource" "win_autounattend_iso" {
       isoinfo -J -i "$iso" -x /Autounattend.xml > "$trabajo/leido.xml"
       cmp "$xml" "$trabajo/leido.xml"
 
-      cat "$iso" > "$destino"
-      cmp "$iso" "$destino"
+      temporal=$(mktemp "$ISO_DESTINO.XXXXXX")
+      cat "$iso" > "$temporal"
+      cmp "$iso" "$temporal"
+      mv -T -- "$temporal" "$ISO_DESTINO"
     EOT
   }
 }
@@ -160,15 +164,15 @@ resource "libvirt_domain" "ben_cor_dc01" {
   }
 
   disk {
-    file   = var.win2025_iso_path
+    file = abspath(var.win2025_iso_path)
   }
 
   disk {
-    file   = var.virtio_iso_path
+    file = abspath(var.virtio_iso_path)
   }
 
   disk {
-    file   = "/home/realf/libvirt-images/ben-cor-dc01-unattend.iso"
+    file = local.win_unattend_iso
   }
 
   graphics {

@@ -34,17 +34,23 @@ up-nube:
 	tofu -chdir=$(TF_NUBE) apply -auto-approve
 
 respaldos-config: CONFIG_ANSIBLE_ARGS := --tags respaldos_nas --limit xalapa,coatepec
+respaldos-config: SAS_RENEW := --force
 
 config respaldos-config:
 	@set -eu -o pipefail; \
 	storage_connection=$$(tofu -chdir=$(TF_NUBE) output -raw storage_connection_string); \
 	RAIZ_BLOB_ACCOUNT=$$(printf '%s\n' "$$storage_connection" | tr ';' '\n' | sed -n 's/^AccountName=//p'); \
-	RAIZ_BLOB_SAS=$$(AZURE_STORAGE_CONNECTION_STRING="$$storage_connection" az storage container generate-sas \
-		--name respaldos-trazabilidad --permissions c --expiry "$$(date -u -d '+6 days' '+%Y-%m-%dT%H:%MZ')" \
-		--https-only --auth-mode key --only-show-errors -o tsv); \
+	RAIZ_BLOB_SAS=$$(AZURE_STORAGE_CONNECTION_STRING="$$storage_connection" python3 $(ANSIBLE)/preparar_sas.py \
+		"$(TF_NUBE)/.terraform/raiz/blob-sas.json" $(SAS_RENEW)); \
 	unset storage_connection; \
+	test -n "$$RAIZ_BLOB_ACCOUNT"; \
 	test -n "$$RAIZ_BLOB_SAS"; \
-	NUBE_PUBLIC_IP=$$(tofu -chdir=$(TF_NUBE) output -raw nube_public_ip) \
+	NUBE_PUBLIC_IP=$$(tofu -chdir=$(TF_NUBE) output -raw nube_public_ip); \
+	if [ "$@" = config ]; then \
+		RAIZ_NUBE_FQDN=$$(tofu -chdir=$(TF_NUBE) output -raw nube_public_fqdn); \
+		test -n "$$RAIZ_NUBE_FQDN"; \
+	fi; \
+	NUBE_PUBLIC_IP="$$NUBE_PUBLIC_IP" RAIZ_NUBE_FQDN="$${RAIZ_NUBE_FQDN:-}" \
 	RAIZ_BLOB_ACCOUNT="$$RAIZ_BLOB_ACCOUNT" RAIZ_BLOB_SAS="$$RAIZ_BLOB_SAS" \
 	ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook \
 		-i $(ANSIBLE)/inventories/hosts.ini $(ANSIBLE)/site.yml \
@@ -55,7 +61,8 @@ up: init up-local up-nube config
 test:
 	@set -eu; \
 	NUBE_IP=$$(tofu -chdir=$(TF_NUBE) output -raw nube_public_ip); \
-	"$(RAIZ_TEST_PYTHON)" pruebas/ejecutar_rendimiento.py --nube "$$NUBE_IP" \
+	NUBE_FQDN=$$(tofu -chdir=$(TF_NUBE) output -raw nube_public_fqdn); \
+	"$(RAIZ_TEST_PYTHON)" pruebas/ejecutar_rendimiento.py --nube "$$NUBE_IP" --portal "https://$$NUBE_FQDN" \
 		--salida "docs/rendimiento/locust-$$(date -u +%Y%m%dT%H%M%SZ).json"
 
 down-nube:
