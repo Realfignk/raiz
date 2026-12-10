@@ -1,0 +1,93 @@
+---
+- name: Inicializar la contraseña administrativa de Zabbix
+  vars:
+    zbx_api: http://127.0.0.1:8081/api_jsonrpc.php
+  module_defaults:
+    ansible.builtin.uri:
+      url: "{{ zbx_api }}"
+      method: POST
+      body_format: json
+      return_content: true
+      use_proxy: false
+  block:
+    - name: Esperar a que responda la API de Zabbix
+      ansible.builtin.uri:
+        body:
+          jsonrpc: "2.0"
+          method: apiinfo.version
+          params: {}
+          id: 1
+      register: zbx_version
+      until: zbx_version.json.result is defined
+      retries: 30
+      delay: 5
+
+    - name: Comprobar la contraseña guardada en Vault
+      ansible.builtin.uri:
+        body:
+          jsonrpc: "2.0"
+          method: user.login
+          params:
+            username: Admin
+            password: "{{ vault_zabbix_admin_password }}"
+          id: 2
+      register: zbx_login
+      no_log: true
+
+    - name: Mostrar el motivo si Zabbix rechaza el acceso con Vault
+      ansible.builtin.fail:
+        msg: >-
+          Zabbix respondió al login de Admin.
+          Código {{ zbx_login.json.error.code }}.
+          Mensaje {{ zbx_login.json.error.message }}.
+          Detalle {{ zbx_login.json.error.data | default('sin detalle') }}.
+      when:
+        - zbx_login.json.error is defined
+        - not (zabbix_permitir_clave_inicial | default(true) | bool)
+
+    - name: Cerrar la sesión de comprobación si Vault ya funciona
+      ansible.builtin.uri:
+        headers:
+          Authorization: "Bearer {{ zbx_login.json.result }}"
+        body:
+          jsonrpc: "2.0"
+          method: user.logout
+          params: []
+          id: 3
+      register: zbx_logout
+      failed_when: zbx_logout.json.result is not defined
+      when: zbx_login.json.result is defined
+      no_log: true
+
+    - name: Aplicar la contraseña de Vault a una instalación nueva
+      when: zbx_login.json.error is defined
+      no_log: true
+      block:
+        - name: Autenticar con la contraseña inicial de Zabbix
+          ansible.builtin.uri:
+            body:
+              jsonrpc: "2.0"
+              method: user.login
+              params:
+                username: Admin
+                password: zabbix
+                userData: true
+              id: 4
+          register: zbx_inicial
+          failed_when: zbx_inicial.json.result.sessionid is not defined
+
+        - name: Cambiar la contraseña inicial de Admin
+          ansible.builtin.uri:
+            headers:
+              Authorization: "Bearer {{ zbx_inicial.json.result.sessionid }}"
+            body:
+              jsonrpc: "2.0"
+              method: user.update
+              params:
+                userid: "{{ zbx_inicial.json.result.userid }}"
+                current_passwd: zabbix
+                passwd: "{{ vault_zabbix_admin_password }}"
+              id: 5
+          register: zbx_cambio
+          failed_when: zbx_cambio.json.result.userids is not defined
+          changed_when: zbx_cambio.json.result.userids is defined

@@ -1,0 +1,124 @@
+---
+- name: Asegurar que las VM Linux envíen métricas activas a Zabbix
+  hosts: linux
+  tags: [monitoreo_raiz]
+  tasks:
+    - name: Actualizar el agente 6.0 incluido en Debian 12 de Azure
+      when: inventory_hostname in groups['nube'] and ansible_facts.distribution_major_version == '12'
+      block:
+        - name: Obtener el paquete oficial del agente 7.0 LTS
+          ansible.builtin.get_url:
+            url: https://repo.zabbix.com/zabbix/7.0/debian/pool/main/z/zabbix/zabbix-agent_7.0.32-1+debian12_amd64.deb
+            dest: /var/tmp/raiz-zabbix-agent_7.0.32.deb
+            checksum: "sha256:490536a56739b9fac8ee01f7e43ab216ecdb9c89148c74303db1ce4bb3f049ab"
+            mode: "0644"
+
+        - name: Instalar el agente que reporta su disponibilidad activa
+          ansible.builtin.apt:
+            deb: /var/tmp/raiz-zabbix-agent_7.0.32.deb
+            state: present
+            policy_rc_d: 101
+          notify: Reiniciar agente Linux
+
+        - name: Conservar el directorio de configuración del paquete Debian anterior
+          ansible.builtin.file:
+            path: /etc/zabbix/zabbix_agentd.conf.d
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Usar la ruta de logs del agente oficial
+          ansible.builtin.lineinfile:
+            path: /etc/zabbix/zabbix_agentd.conf
+            regexp: '^#?\s*LogFile='
+            line: LogFile=/var/log/zabbix/zabbix_agentd.log
+          notify: Reiniciar agente Linux
+
+    - name: Configurar identificación y servidor del agente clásico
+      ansible.builtin.lineinfile:
+        path: /etc/zabbix/zabbix_agentd.conf
+        regexp: '^#?\s*{{ item.key }}='
+        line: "{{ item.key }}={{ item.val }}"
+      loop:
+        - {key: Server, val: "10.10.1.10"}
+        - {key: ServerActive, val: "10.10.1.10"}
+        - {key: Hostname, val: "{{ inventory_hostname }}"}
+        - {key: RefreshActiveChecks, val: "60"}
+      notify: Reiniciar agente Linux
+
+    - name: Asegurar que el agente clásico arranca con la VM
+      ansible.builtin.systemd_service:
+        name: zabbix-agent
+        enabled: true
+        state: started
+  handlers:
+    - name: Reiniciar agente Linux
+      ansible.builtin.systemd_service:
+        name: zabbix-agent
+        state: restarted
+
+- name: Instalar Zabbix Agent 2 en el servidor Windows de Córdoba
+  hosts: windows
+  gather_facts: false
+  tags: [monitoreo_raiz]
+  vars:
+    zabbix_windows_version: "7.0.32"
+    zabbix_windows_archivo: "zabbix_agent2-{{ zabbix_windows_version }}-windows-amd64-openssl.msi"
+    zabbix_windows_cache: 'C:\ProgramData\RAIZ-Zabbix'
+  tasks:
+    - name: Crear el directorio temporal del instalador
+      ansible.windows.win_file:
+        path: "{{ zabbix_windows_cache }}"
+        state: directory
+
+    - name: Descargar el MSI oficial con checksum fijado
+      ansible.windows.win_get_url:
+        url: "https://cdn.zabbix.com/zabbix/binaries/stable/7.0/{{ zabbix_windows_version }}/{{ zabbix_windows_archivo }}"
+        dest: "{{ zabbix_windows_cache }}\\{{ zabbix_windows_archivo }}"
+        checksum_algorithm: sha256
+        checksum: b91069f7372f05f704cc31c021561f4e9558ebe2c45d7956a9c841221c357ed6
+
+    - name: Instalar el agente Windows con comprobaciones activas
+      ansible.windows.win_package:
+        path: "{{ zabbix_windows_cache }}\\{{ zabbix_windows_archivo }}"
+        arguments: 'SERVER=127.0.0.1 LISTENIP=127.0.0.1 SERVERACTIVE=10.10.1.10 HOSTNAME={{ inventory_hostname }}'
+        state: present
+
+    - name: Asegurar que el agente Windows arranca con la VM
+      ansible.windows.win_service:
+        name: Zabbix Agent 2
+        start_mode: auto
+        state: started
+
+- name: Registrar las sedes y configurar el canal de alertas
+  hosts: xalapa
+  gather_facts: false
+  tags: [monitoreo_raiz]
+  tasks:
+    - name: Instalar el registro declarativo de monitoreo
+      ansible.builtin.copy:
+        src: files/registrar-monitoreo.py
+        dest: /usr/local/sbin/raiz-registrar-monitoreo
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Aplicar configuración por la API local de Zabbix
+      block:
+        - name: Registrar hosts, canal SMTP y disparador IMAP
+          ansible.builtin.command:
+            argv: ["/usr/local/sbin/raiz-registrar-monitoreo"]
+            stdin: "{{ vault_zabbix_admin_password }}"
+          register: raiz_zabbix_config
+          changed_when: (raiz_zabbix_config.stdout | from_json).cambios | length > 0
+          no_log: true
+
+      rescue:
+        - name: Informar el motivo del registro fallido
+          ansible.builtin.fail:
+            msg: "{{ raiz_zabbix_config.stderr | default('Zabbix no respondió') }}"
+
+    - name: Mostrar hosts registrados
+      ansible.builtin.debug:
+        msg: "{{ (raiz_zabbix_config.stdout | from_json).hosts }}"

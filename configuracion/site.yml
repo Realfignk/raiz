@@ -1,0 +1,535 @@
+---
+- name: Base Linux y Docker Engine
+  hosts: linux
+  tasks:
+    - name: Instalar paquetes base y dependencias
+      ansible.builtin.apt:
+        name: [curl, git, python3-pip, wireguard, dnsutils, zabbix-agent, cron, debconf-utils]
+        state: present
+        update_cache: true
+
+    - name: Instalar Docker Engine
+      ansible.builtin.apt:
+        name: docker.io
+        state: present
+      when: inventory_hostname in ['hq-xal-srv01', 'nube-app01']
+
+    - name: Crear directorio de plugins CLI de Docker
+      ansible.builtin.file:
+        path: /usr/local/lib/docker/cli-plugins
+        state: directory
+        mode: "0755"
+      when: inventory_hostname in ['hq-xal-srv01', 'nube-app01']
+
+    - name: Instalar Docker Compose v2 plugin oficial
+      ansible.builtin.get_url:
+        url: https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
+        dest: /usr/local/lib/docker/cli-plugins/docker-compose
+        mode: "0755"
+      when: inventory_hostname in ['hq-xal-srv01', 'nube-app01']
+
+- name: Configurar túnel WireGuard HQ-XAL <-> NUBE
+  hosts: xalapa,nube
+  tasks:
+    - name: Desplegar configuración wg0
+      ansible.builtin.template:
+        src: "templates/wg0_{{ inventory_hostname }}.conf.j2"
+        dest: /etc/wireguard/wg0.conf
+        mode: "0600"
+      notify: Reiniciar WireGuard
+
+    - name: Habilitar reenvío IPv4
+      ansible.posix.sysctl:
+        name: net.ipv4.ip_forward
+        value: "1"
+        state: present
+
+    - name: Activar interfaz wg0
+      ansible.builtin.systemd:
+        name: wg-quick@wg0
+        enabled: true
+        state: started
+  handlers:
+    - name: Reiniciar WireGuard
+      ansible.builtin.systemd:
+        name: wg-quick@wg0
+        state: restarted
+
+- name: Configurar DNS, OpenLDAP y Keycloak en Xalapa
+  hosts: xalapa
+  tasks:
+    - name: Preconfigurar dominio y contraseña de OpenLDAP (dc=litoralcafe,dc=mx)
+      ansible.builtin.debconf:
+        name: slapd
+        question: "{{ item.q }}"
+        value: "{{ item.v }}"
+        vtype: "{{ item.t }}"
+      loop:
+        - { q: "slapd/domain", v: "litoralcafe.mx", t: "string" }
+        - { q: "shared/organization", v: "Grupo Litoral Cafe", t: "string" }
+        - { q: "slapd/password1", v: "{{ vault_ldap_admin_pw }}", t: "password" }
+        - { q: "slapd/password2", v: "{{ vault_ldap_admin_pw }}", t: "password" }
+        - { q: "slapd/backend", v: "MDB", t: "select" }
+        - { q: "slapd/purge_database", v: "false", t: "boolean" }
+        - { q: "slapd/move_old_database", v: "true", t: "boolean" }
+
+    - name: Instalar dnsmasq y OpenLDAP
+      ansible.builtin.apt:
+        name: [dnsmasq, slapd, ldap-utils, python3-ldap]
+        state: present
+
+    - name: Configurar registros DNS internos int.litoralcafe.mx
+      ansible.builtin.copy:
+        dest: /etc/dnsmasq.d/litoralcafe.conf
+        content: |
+          domain=int.litoralcafe.mx
+          local=/int.litoralcafe.mx/
+          listen-address=10.10.1.10
+          bind-interfaces
+          address=/hq-xal-srv01.int.litoralcafe.mx/10.10.1.10
+          address=/hq-xal-ldap01.int.litoralcafe.mx/10.10.1.10
+          address=/hq-xal-idp01.int.litoralcafe.mx/10.10.1.10
+          address=/hq-xal-mon01.int.litoralcafe.mx/10.10.1.10
+          address=/ben-coa-srv01.int.litoralcafe.mx/10.10.17.10
+          address=/ben-coa-mail01.int.litoralcafe.mx/10.10.17.10
+          address=/ben-coa-nas01.int.litoralcafe.mx/10.10.17.10
+          address=/ben-hua-srv01.int.litoralcafe.mx/10.10.33.10
+          address=/ben-cor-dc01.int.litoralcafe.mx/10.10.49.10
+          address=/nube-app01.int.litoralcafe.mx/10.20.1.10
+          address=/nube-db01.int.litoralcafe.mx/10.20.1.10
+      notify: Reiniciar dnsmasq
+
+    - name: Crear estructura OU en OpenLDAP (dc=litoralcafe,dc=mx)
+      community.general.ldap_entry:
+        dn: "{{ item.dn }}"
+        objectClass: "{{ item.classes }}"
+        attributes: "{{ item.attrs }}"
+        server_uri: ldap://localhost/
+        bind_dn: "cn=admin,dc=litoralcafe,dc=mx"
+        bind_pw: "{{ vault_ldap_admin_pw }}"
+      loop:
+        - { dn: "ou=personas,dc=litoralcafe,dc=mx", classes: ["organizationalUnit"], attrs: { ou: "personas" } }
+        - { dn: "ou=xalapa,ou=personas,dc=litoralcafe,dc=mx", classes: ["organizationalUnit"], attrs: { ou: "xalapa" } }
+        - { dn: "ou=coatepec,ou=personas,dc=litoralcafe,dc=mx", classes: ["organizationalUnit"], attrs: { ou: "coatepec" } }
+        - { dn: "ou=huatusco,ou=personas,dc=litoralcafe,dc=mx", classes: ["organizationalUnit"], attrs: { ou: "huatusco" } }
+        - { dn: "ou=cordoba,ou=personas,dc=litoralcafe,dc=mx", classes: ["organizationalUnit"], attrs: { ou: "cordoba" } }
+        - { dn: "ou=itinerantes,ou=personas,dc=litoralcafe,dc=mx", classes: ["organizationalUnit"], attrs: { ou: "itinerantes" } }
+        - { dn: "ou=temporales,ou=personas,dc=litoralcafe,dc=mx", classes: ["organizationalUnit"], attrs: { ou: "temporales" } }
+        - { dn: "ou=grupos,dc=litoralcafe,dc=mx", classes: ["organizationalUnit"], attrs: { ou: "grupos" } }
+
+    - name: Preparar las cuentas y el certificado LDAP para la federación
+      ansible.builtin.import_tasks: roles/identidad/tasks/ldap.yml
+
+    - name: Copiar stack Docker de Xalapa
+      tags: [monitoreo_oidc]
+      ansible.builtin.copy:
+        src: ../contenedores/xalapa/
+        dest: /opt/raiz-xalapa/
+
+    - name: Crear archivo .env para Xalapa
+      tags: [monitoreo_oidc]
+      ansible.builtin.copy:
+        dest: /opt/raiz-xalapa/.env
+        mode: "0600"
+        content: |
+          KEYCLOAK_ADMIN_PASSWORD={{ vault_keycloak_admin_pw }}
+          ZABBIX_DB_PASSWORD={{ vault_zabbix_db_pw }}
+          MONITOREO_OIDC_SECRET={{ vault_monitoreo_oidc_secret }}
+          MONITOREO_COOKIE_SECRET={{ vault_monitoreo_cookie_secret }}
+
+    - name: Desplegar Keycloak y Zabbix Server en contenedores
+      tags: [monitoreo_oidc]
+      community.docker.docker_compose_v2:
+        project_src: /opt/raiz-xalapa
+        state: present
+    - name: Inicializar Admin de Zabbix desde Vault
+      ansible.builtin.import_tasks: roles/monitoreo/tasks/admin_inicial.yml
+      tags: [zabbix_admin]
+    - name: Esperar a que Keycloak responda en Xalapa
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/realms/master/.well-known/openid-configuration
+        status_code: 200
+        use_proxy: false
+      register: keycloak_listo
+      until: keycloak_listo.status == 200
+      retries: 30
+      delay: 5
+      tags: [keycloak_realm]
+
+    - name: Asegurar que el realm litoralcafe existe y está habilitado
+      tags: [keycloak_realm]
+      block:
+        - name: Obtener el token de automatización del realm litoralcafe
+          ansible.builtin.uri:
+            url: http://127.0.0.1:8080/realms/litoralcafe/protocol/openid-connect/token
+            method: POST
+            body_format: form-urlencoded
+            body:
+              grant_type: client_credentials
+              client_id: raiz-ansible
+              client_secret: "{{ vault_raiz_keycloak_automation_secret }}"
+            status_code: [200, 400, 401, 404]
+            use_proxy: false
+          register: kc_token_tecnico
+          no_log: true
+
+        - name: Obtener un token inicial solo para una instalación sin cuenta técnica
+          ansible.builtin.uri:
+            url: http://127.0.0.1:8080/realms/master/protocol/openid-connect/token
+            method: POST
+            body_format: form-urlencoded
+            body:
+              grant_type: password
+              client_id: admin-cli
+              username: admin
+              password: "{{ vault_keycloak_admin_pw }}"
+            use_proxy: false
+          register: kc_token_inicial
+          when: kc_token_tecnico.status != 200
+          no_log: true
+
+        - name: Elegir el token para las tareas del realm
+          ansible.builtin.set_fact:
+            kc_admin_token: "{{ kc_token_tecnico if kc_token_tecnico.status == 200 else kc_token_inicial }}"
+          no_log: true
+
+        - name: Consultar el estado actual de litoralcafe
+          ansible.builtin.uri:
+            url: http://127.0.0.1:8080/admin/realms/litoralcafe
+            headers:
+              Authorization: "Bearer {{ kc_admin_token.json.access_token }}"
+            status_code: [200, 404]
+            use_proxy: false
+          register: kc_realm_actual
+          no_log: true
+
+        - name: Crear o habilitar litoralcafe cuando haga falta
+          community.general.keycloak_realm:
+            auth_keycloak_url: http://127.0.0.1:8080
+            token: "{{ kc_admin_token.json.access_token }}"
+            realm: litoralcafe
+            enabled: true
+            state: present
+          when: kc_realm_actual.status == 404 or not (kc_realm_actual.json.enabled | bool)
+          no_log: true
+
+        - name: Registrar cliente OIDC del portal de trazabilidad
+          community.general.keycloak_client:
+            auth_keycloak_url: http://127.0.0.1:8080
+            token: "{{ kc_admin_token.json.access_token }}"
+            realm: litoralcafe
+            client_id: portal-trazabilidad
+            protocol: openid-connect
+            enabled: true
+            public_client: false
+            client_authenticator_type: client-secret
+            secret: "{{ vault_oidc_secret }}"
+            standard_flow_enabled: true
+            implicit_flow_enabled: false
+            direct_access_grants_enabled: false
+            redirect_uris:
+              - https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/oidc/callback
+            state: present
+          no_log: true
+        - name: Registrar cliente OIDC de monitoreo
+          community.general.keycloak_client:
+            auth_keycloak_url: http://127.0.0.1:8080
+            token: "{{ kc_admin_token.json.access_token }}"
+            realm: litoralcafe
+            client_id: monitoreo
+            protocol: openid-connect
+            enabled: true
+            public_client: false
+            client_authenticator_type: client-secret
+            secret: "{{ vault_monitoreo_oidc_secret }}"
+            standard_flow_enabled: true
+            implicit_flow_enabled: false
+            direct_access_grants_enabled: false
+            redirect_uris:
+              - https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/monitoreo/oauth2/callback
+            state: present
+          no_log: true
+
+        - name: Sincronizar el secreto activo de monitoreo con Vault
+          no_log: true
+          vars:
+            kc_clientes_url: "http://127.0.0.1:8080/admin/realms/litoralcafe/clients"
+            kc_monitoreo_url: "{{ kc_clientes_url }}/{{ kc_mon_busqueda.json[0].id }}"
+          module_defaults:
+            ansible.builtin.uri:
+              headers:
+                Authorization: "Bearer {{ kc_admin_token.json.access_token }}"
+              use_proxy: false
+          block:
+            - name: Buscar el UUID del cliente monitoreo
+              ansible.builtin.uri:
+                url: "{{ kc_clientes_url }}?clientId=monitoreo"
+                method: GET
+                status_code: 200
+              register: kc_mon_busqueda
+
+            - name: Confirmar que el resultado corresponde a monitoreo
+              ansible.builtin.assert:
+                that:
+                  - kc_mon_busqueda.json | length == 1
+                  - kc_mon_busqueda.json[0].clientId == 'monitoreo'
+                  - vault_monitoreo_oidc_secret is string
+                  - vault_monitoreo_oidc_secret | length > 0
+
+            - name: Leer el secreto activo de monitoreo
+              ansible.builtin.uri:
+                url: "{{ kc_monitoreo_url }}/client-secret"
+                method: GET
+                status_code: 200
+              register: kc_mon_secreto
+
+            - name: Aplicar el secreto de Vault si existe una diferencia
+              ansible.builtin.uri:
+                url: "{{ kc_monitoreo_url }}"
+                method: PUT
+                body_format: json
+                body:
+                  secret: "{{ vault_monitoreo_oidc_secret }}"
+                status_code: 204
+              when: kc_mon_secreto.json.value != vault_monitoreo_oidc_secret
+              changed_when: true
+
+        - name: Comprobar si existe el usuario de prueba del portal
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:8080/admin/realms/litoralcafe/users?username=prueba.portal&exact=true"
+            headers:
+              Authorization: "Bearer {{ kc_admin_token.json.access_token }}"
+            status_code: 200
+            use_proxy: false
+          register: kc_usuario_portal
+          no_log: true
+
+        - name: Crear usuario de prueba del portal
+          community.general.keycloak_user:
+            auth_keycloak_url: http://127.0.0.1:8080
+            token: "{{ kc_admin_token.json.access_token }}"
+            realm: litoralcafe
+            username: prueba.portal
+            first_name: Prueba
+            last_name: Portal
+            email: prueba.portal@litoralcafe.example
+            enabled: true
+            emailVerified: true
+            credentials:
+              - type: password
+                value: "{{ vault_portal_prueba_password }}"
+                temporary: false
+            state: present
+          when: kc_usuario_portal.json | length == 0
+          no_log: true
+
+        - name: Verificar el correo de la cuenta de laboratorio existente
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:8080/admin/realms/litoralcafe/users/{{ usuario_prueba.id }}"
+            method: PUT
+            headers:
+              Authorization: "Bearer {{ kc_admin_token.json.access_token }}"
+            body_format: json
+            body:
+              emailVerified: true
+            status_code: 204
+            use_proxy: false
+          vars:
+            usuario_prueba: "{{ kc_usuario_portal.json | first }}"
+          when:
+            - kc_usuario_portal.json | length == 1
+            - usuario_prueba.username == 'prueba.portal'
+            - usuario_prueba.email == 'prueba.portal@litoralcafe.example'
+            - not (usuario_prueba.emailVerified | default(false) | bool)
+          changed_when: true
+          no_log: true
+
+  handlers:
+    - name: Reiniciar dnsmasq
+      ansible.builtin.systemd:
+        name: dnsmasq
+        state: restarted
+
+- name: Configurar Correo y Almacenamiento RAID/NAS en Coatepec
+  hosts: coatepec
+  tasks:
+    - name: Instalar mdadm, Samba, NFS, Postfix, Dovecot y OpenDKIM
+      ansible.builtin.apt:
+        name: [mdadm, samba, nfs-kernel-server, postfix, dovecot-imapd, opendkim, opendkim-tools, postgresql-client]
+        state: present
+
+    - name: Preparar y montar el NAS de Coatepec
+      tags: [coatepec_nas]
+      vars:
+        nas_discos: "{{ (nas_lsblk.stdout | from_json).blockdevices }}"
+        nas_dispositivos_raid: >-
+          {{ nas_discos | map(attribute='children', default=[]) | flatten
+             | selectattr('type', 'equalto', 'raid1') | map(attribute='name') | list }}
+        nas_uuids_miembros: >-
+          {{ nas_discos | map(attribute='uuid') | select('string') | reject('equalto', '') | list }}
+        nas_raid_existente: >-
+          {{ (nas_discos | selectattr('fstype', 'equalto', 'linux_raid_member') | list | length == 2)
+             and (nas_uuids_miembros | length == 2)
+             and (nas_uuids_miembros | unique | list | length == 1)
+             and (nas_dispositivos_raid | length == 2)
+             and (nas_dispositivos_raid | unique | list | length == 1) }}
+        nas_discos_sin_particiones: >-
+          {{ (nas_discos | map(attribute='children', default=[]) | flatten | length == 0)
+             and (nas_discos | selectattr('fstype', 'none') | list | length == 2) }}
+      block:
+        - name: Identificar los discos y el RAID de Coatepec
+          ansible.builtin.command:
+            argv: [lsblk, --json, --paths, --output, "NAME,TYPE,FSTYPE,UUID", /dev/vdb, /dev/vdc]
+          register: nas_lsblk
+          check_mode: false
+          changed_when: false
+
+        - name: Validar que ambos dispositivos sean discos del NAS
+          ansible.builtin.assert:
+            that:
+              - nas_discos | map(attribute='name') | sort == ['/dev/vdb', '/dev/vdc']
+              - nas_discos | selectattr('type', 'equalto', 'disk') | list | length == 2
+              - nas_raid_existente or nas_discos_sin_particiones
+            fail_msg: >-
+              Los discos del NAS no están vacíos ni pertenecen al mismo RAID-1 activo.
+              Comprueba los miembros y el ensamblaje antes de continuar.
+
+        - name: Crear y formatear el RAID-1 en discos sin firmas
+          when: not nas_raid_existente
+          block:
+            - name: Revisar firmas existentes en los discos del NAS
+              ansible.builtin.command:
+                argv: [wipefs, --no-act, --noheadings, --output, TYPE, /dev/vdb, /dev/vdc]
+              register: nas_firmas
+              check_mode: false
+              changed_when: false
+
+            - name: Confirmar que ambos discos están libres de firmas
+              ansible.builtin.assert:
+                that: nas_firmas.stdout | trim == ''
+                fail_msg: "Se detectaron firmas en los discos del NAS. Se cancela la creación del RAID."
+
+            - name: Crear el RAID-1 de Coatepec
+              ansible.builtin.command:
+                argv: [mdadm, --create, /dev/md0, --run, --level=1, --raid-devices=2, /dev/vdb, /dev/vdc]
+              when: not ansible_check_mode
+
+            - name: Crear el sistema ext4 del RAID recién creado
+              ansible.builtin.command:
+                argv: [mkfs.ext4, /dev/md0]
+              when: not ansible_check_mode
+
+        - name: Identificar el sistema de archivos y montar el NAS
+          when: nas_raid_existente or not ansible_check_mode
+          vars:
+            nas_uuid_entries: "{{ nas_blkid.stdout_lines | select('match', '^UUID=.+$') | list }}"
+          block:
+            - name: Consultar el UUID del sistema de archivos del RAID
+              ansible.builtin.command:
+                argv:
+                  - blkid
+                  - -p
+                  - -s
+                  - UUID
+                  - -s
+                  - TYPE
+                  - -o
+                  - export
+                  - "{{ nas_dispositivos_raid[0] if nas_raid_existente else '/dev/md0' }}"
+              register: nas_blkid
+              check_mode: false
+              changed_when: false
+
+            - name: Comprobar que el RAID contiene ext4 y un UUID
+              ansible.builtin.assert:
+                that:
+                  - "'TYPE=ext4' in nas_blkid.stdout_lines"
+                  - nas_uuid_entries | length == 1
+                fail_msg: "El RAID del NAS debe contener un sistema ext4 con UUID."
+
+            - name: Configurar el montaje persistente del NAS
+              ansible.posix.mount:
+                path: /srv/nas
+                src: "{{ nas_uuid_entries[0] }}"
+                fstype: ext4
+                state: mounted
+
+    - name: Crear directorios de evidencias y respaldos
+      ansible.builtin.file:
+        path: "/srv/nas/{{ item }}"
+        state: directory
+        mode: "0775"
+      loop: [evidencias_lotes, respaldos_bd]
+
+    - name: Configurar recurso compartido Samba para clientes Windows y Linux
+      ansible.builtin.blockinfile:
+        path: /etc/samba/smb.conf
+        block: |
+          [evidencias]
+             path = /srv/nas/evidencias_lotes
+             browseable = yes
+             read only = no
+             valid users = @calidad-exportacion, @ti
+             read list = @calidad-exportacion
+      notify: Reiniciar Samba
+
+  handlers:
+    - name: Reiniciar Samba
+      ansible.builtin.systemd:
+        name: smbd
+        state: restarted
+
+- name: Configurar Active Directory ad.litoralcafe.mx en Córdoba
+  hosts: windows
+  tasks:
+    - name: Instalar rol AD-Domain-Services
+      ansible.windows.win_feature:
+        name: AD-Domain-Services
+        include_management_tools: true
+        state: present
+
+    - name: Promover ben-cor-dc01 a controlador de ad.litoralcafe.mx
+      microsoft.ad.domain:
+        dns_domain_name: ad.litoralcafe.mx
+        domain_netbios_name: LITORAL
+        safe_mode_password: "{{ vault_win_dsrm_password }}"
+        reboot: true
+    - name: Crear Unidad Organizativa de Córdoba
+      microsoft.ad.ou:
+        name: Cordoba
+        path: "DC=ad,DC=litoralcafe,DC=mx"
+        state: present
+
+- name: Desplegar Portal de Trazabilidad y BD en Azure
+  hosts: nube
+  tags: [portal_oidc]
+  tasks:
+    - name: Copiar stack Docker y código del Portal a Azure
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+      loop:
+        - { src: "../contenedores/nube/", dest: "/opt/raiz-portal/contenedores/nube/" }
+        - { src: "../portal/", dest: "/opt/raiz-portal/portal/" }
+
+    - name: Crear archivo .env para el Portal
+      ansible.builtin.copy:
+        dest: /opt/raiz-portal/contenedores/nube/.env
+        mode: "0600"
+        content: |
+          DB_PASSWORD={{ vault_db_pw }}
+          OIDC_SECRET={{ vault_oidc_secret }}
+          FLASK_SECRET_KEY={{ vault_flask_secret_key }}
+
+    - name: Levantar stack Docker Compose del Portal de Trazabilidad y PostgreSQL
+      community.docker.docker_compose_v2:
+        project_src: /opt/raiz-portal/contenedores/nube
+        state: present
+
+- import_playbook: respaldos.yml
+
+- import_playbook: correo.yml
+- import_playbook: monitoreo.yml
+- import_playbook: identidad.yml
+
+- import_playbook: zabbix_lectura.yml

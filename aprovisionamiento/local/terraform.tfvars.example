@@ -1,0 +1,7 @@
+# Copia a terraform.tfvars en el hipervisor aislado y completa sus valores.
+ssh_public_key   = "ssh-ed25519 CLAVE_PUBLICA_DE_PRUEBA"
+win2025_iso_path = "/ruta/aislada/Windows-Server-2025.iso"
+virtio_iso_path  = "/ruta/aislada/virtio-win.iso"
+
+# Proporciona win_admin_password con TF_VAR_win_admin_password
+# o únicamente en el archivo local terraform.tfvars.

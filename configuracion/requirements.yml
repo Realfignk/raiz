@@ -1,0 +1,7 @@
+collections:
+  - name: community.general
+  - name: community.docker
+  - name: ansible.posix
+  - name: ansible.windows
+  - name: microsoft.ad
+  - name: community.zabbix

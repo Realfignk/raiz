@@ -1,0 +1,37 @@
+---
+- name: Configurar acceso de lectura al monitoreo RAIZ
+  hosts: xalapa
+  gather_facts: false
+  become: false
+  tags: [zabbix_lectura]
+
+  vars:
+    ansible_become: false
+    ansible_connection: httpapi
+    ansible_network_os: community.zabbix.zabbix
+    ansible_host: 127.0.0.1
+    ansible_httpapi_port: 18081
+    ansible_httpapi_use_ssl: false
+    ansible_zabbix_url_path: ""
+    ansible_user: Admin
+    ansible_httpapi_pass: "{{ vault_zabbix_admin_password }}"
+
+  tasks:
+    - name: Dar a RAIZ-Lectura acceso de lectura a Zabbix servers
+      community.zabbix.zabbix_usergroup:
+        name: RAIZ-Lectura
+        hostgroup_rights:
+          - host_group: Zabbix servers
+            permission: read-only
+        state: present
+
+    - name: Asociar prueba.portal al grupo de lectura
+      community.zabbix.zabbix_user:
+        username: prueba.portal
+        role_name: User role
+        usrgrps:
+          - RAIZ-Lectura
+        passwd: "{{ vault_zabbix_prueba_password }}"
+        override_passwd: false
+        state: present
+      no_log: true

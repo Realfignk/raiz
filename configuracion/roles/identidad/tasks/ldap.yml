@@ -1,0 +1,154 @@
+---
+- name: Crear las ramas LDAP de servicios y usuarios del laboratorio
+  community.general.ldap_entry:
+    server_uri: ldap://127.0.0.1/
+    bind_dn: cn=admin,dc=litoralcafe,dc=mx
+    bind_pw: "{{ vault_ldap_admin_pw }}"
+    dn: "{{ item.dn }}"
+    objectClass: organizationalUnit
+    attributes:
+      ou: "{{ item.ou }}"
+  loop:
+    - {dn: "ou=servicios,dc=litoralcafe,dc=mx", ou: servicios}
+    - {dn: "ou=pruebas,ou=personas,dc=litoralcafe,dc=mx", ou: pruebas}
+  no_log: true
+
+- name: Crear la cuenta técnica de consulta y la cuenta SSO de prueba
+  community.general.ldap_entry:
+    server_uri: ldap://127.0.0.1/
+    bind_dn: cn=admin,dc=litoralcafe,dc=mx
+    bind_pw: "{{ vault_ldap_admin_pw }}"
+    dn: "{{ item.dn }}"
+    objectClass: "{{ item.classes }}"
+    attributes: "{{ item.attributes }}"
+  loop:
+    - dn: uid=keycloak,ou=servicios,dc=litoralcafe,dc=mx
+      classes: [account, simpleSecurityObject]
+      attributes:
+        uid: keycloak
+        userPassword: "{{ vault_raiz_ldap_bind_hash }}"
+    - dn: uid=prueba.sso,ou=pruebas,ou=personas,dc=litoralcafe,dc=mx
+      classes: [inetOrgPerson]
+      attributes:
+        uid: prueba.sso
+        cn: Prueba SSO RAIZ
+        givenName: Prueba
+        sn: SSO RAIZ
+        mail: prueba.sso@lab.litoralcafe.mx
+        userPassword: "{{ vault_raiz_sso_hash }}"
+  no_log: true
+
+- name: Preparar el directorio de certificados de OpenLDAP
+  ansible.builtin.file:
+    path: /etc/ldap/raiz-tls
+    owner: root
+    group: openldap
+    mode: "0750"
+    state: directory
+
+- name: Crear la autoridad de certificación privada del laboratorio
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -newkey
+      - rsa:3072
+      - -nodes
+      - -days
+      - "3650"
+      - -subj
+      - /CN=RAIZ LDAP CA
+      - -addext
+      - basicConstraints=critical,CA:TRUE
+      - -addext
+      - keyUsage=critical,keyCertSign,cRLSign
+      - -keyout
+      - /etc/ldap/raiz-tls/ca.key
+      - -out
+      - /etc/ldap/raiz-tls/ca.crt
+    creates: /etc/ldap/raiz-tls/ca.crt
+  no_log: true
+
+- name: Restringir la clave privada de la autoridad
+  ansible.builtin.file:
+    path: /etc/ldap/raiz-tls/ca.key
+    mode: "0600"
+    owner: root
+    group: root
+
+- name: Crear la solicitud del certificado de OpenLDAP
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -new
+      - -newkey
+      - rsa:3072
+      - -nodes
+      - -subj
+      - /CN=hq-xal-ldap01.int.litoralcafe.mx
+      - -addext
+      - subjectAltName=DNS:hq-xal-ldap01.int.litoralcafe.mx,IP:10.10.1.10
+      - -addext
+      - extendedKeyUsage=serverAuth
+      - -keyout
+      - /etc/ldap/raiz-tls/ldap.key
+      - -out
+      - /etc/ldap/raiz-tls/ldap.csr
+    creates: /etc/ldap/raiz-tls/ldap.csr
+  no_log: true
+
+- name: Firmar el certificado de la conexión LDAP
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -req
+      - -days
+      - "825"
+      - -copy_extensions
+      - copy
+      - -in
+      - /etc/ldap/raiz-tls/ldap.csr
+      - -CA
+      - /etc/ldap/raiz-tls/ca.crt
+      - -CAkey
+      - /etc/ldap/raiz-tls/ca.key
+      - -CAcreateserial
+      - -out
+      - /etc/ldap/raiz-tls/ldap.crt
+    creates: /etc/ldap/raiz-tls/ldap.crt
+
+- name: Restringir la clave TLS al usuario de OpenLDAP
+  ansible.builtin.file:
+    path: /etc/ldap/raiz-tls/ldap.key
+    mode: "0600"
+    owner: openldap
+    group: openldap
+
+- name: Habilitar StartTLS en el directorio
+  community.general.ldap_attrs:
+    server_uri: ldapi:///
+    sasl_class: external
+    dn: cn=config
+    attributes:
+      olcTLSCACertificateFile: /etc/ldap/raiz-tls/ca.crt
+      olcTLSCertificateFile: /etc/ldap/raiz-tls/ldap.crt
+      olcTLSCertificateKeyFile: /etc/ldap/raiz-tls/ldap.key
+    state: exact
+
+- name: Preparar el directorio para el stack de identidad
+  ansible.builtin.file:
+    path: /opt/raiz-xalapa
+    mode: "0755"
+    state: directory
+
+- name: Publicar solo el certificado de confianza para Keycloak
+  ansible.builtin.copy:
+    remote_src: true
+    src: /etc/ldap/raiz-tls/ca.crt
+    dest: /opt/raiz-xalapa/ldap-ca.crt
+    owner: root
+    group: root
+    mode: "0644"

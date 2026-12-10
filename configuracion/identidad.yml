@@ -1,0 +1,35 @@
+---
+- name: Integrar OpenLDAP, Keycloak y el acceso web a Zabbix
+  hosts: xalapa
+  gather_facts: false
+  tags: [identidad_raiz]
+  tasks:
+    - name: Instalar la configuración declarativa de identidad
+      ansible.builtin.copy:
+        src: files/raiz-identidad.py
+        dest: /usr/local/sbin/raiz-configurar-identidad
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Aplicar federación LDAP y permisos web
+      block:
+        - name: Configurar las aplicaciones mediante sus API locales
+          ansible.builtin.command:
+            argv: ["/usr/local/sbin/raiz-configurar-identidad"]
+            stdin: >-
+              {{ {'bootstrap': vault_keycloak_admin_pw,
+                  'automation': vault_raiz_keycloak_automation_secret,
+                  'bind': vault_raiz_ldap_bind_password,
+                  'zabbix': vault_zabbix_admin_password} | to_json }}
+          register: raiz_identidad_resultado
+          changed_when: (raiz_identidad_resultado.stdout | from_json).cambios | length > 0
+          no_log: true
+      rescue:
+        - name: Informar el error de las API sin incluir secretos
+          ansible.builtin.fail:
+            msg: "{{ raiz_identidad_resultado.stderr | default('La API de identidad no respondió') }}"
+
+    - name: Mostrar la cuenta federada configurada
+      ansible.builtin.debug:
+        msg: "{{ raiz_identidad_resultado.stdout | from_json }}"

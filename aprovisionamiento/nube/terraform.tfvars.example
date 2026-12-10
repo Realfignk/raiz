@@ -1,0 +1,6 @@
+# Copia a terraform.tfvars y utiliza valores del entorno de reconstrucción.
+equipo                = "ID_DE_PRUEBA"
+responsable_matricula = "MATRICULA"
+fecha_expiracion      = "AAAA-MM-DD"
+ssh_public_key        = "ssh-ed25519 CLAVE_PUBLICA_DE_PRUEBA"
+location              = "REGION_DE_PRUEBA"

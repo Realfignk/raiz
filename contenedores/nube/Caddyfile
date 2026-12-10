@@ -1,0 +1,19 @@
+raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com {
+	route {
+		@keycloak path /auth/realms/litoralcafe /auth/realms/litoralcafe/* /auth/resources/*
+		handle @keycloak {
+			uri strip_prefix /auth
+			reverse_proxy 10.10.1.10:8080
+		}
+
+		@otras_rutas_auth path /auth /auth/*
+		respond @otras_rutas_auth 404
+		redir /monitoreo /monitoreo/ 308
+
+		handle /monitoreo/* {
+			reverse_proxy 10.255.0.1:4180
+		}
+
+		reverse_proxy nube-app01:5000
+	}
+}

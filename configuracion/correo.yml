@@ -1,0 +1,155 @@
+---
+- name: Activar el correo de laboratorio en Coatepec
+  hosts: coatepec
+  tags: [correo_raiz]
+  vars:
+    dominio_correo: lab.litoralcafe.mx
+    selector_dkim: raiz2026
+    ruta_dkim: /etc/opendkim/keys/lab.litoralcafe.mx
+    milter_dkim: "inet:127.0.0.1:8891"
+  tasks:
+    - name: Crear los buzones de prueba con sus credenciales de Vault
+      ansible.builtin.user:
+        name: "{{ item }}"
+        password: "{{ vault_raiz_correo_pruebas[item] }}"
+        update_password: on_create
+        create_home: true
+        shell: /usr/sbin/nologin
+      loop: [raiz-mail-a, raiz-mail-b]
+      no_log: true
+
+    - name: Permitir a OpenDKIM atravesar los directorios de claves
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: opendkim
+        mode: "0750"
+      loop: [/etc/opendkim, /etc/opendkim/keys, "{{ ruta_dkim }}"]
+
+    - name: Generar la clave DKIM para el dominio de laboratorio
+      ansible.builtin.command:
+        argv: ["/usr/sbin/opendkim-genkey", "-b", "2048", "-d", "{{ dominio_correo }}", "-s", "{{ selector_dkim }}", "-D", "{{ ruta_dkim }}"]
+        creates: "{{ ruta_dkim }}/{{ selector_dkim }}.private"
+
+    - name: Restringir el acceso a la clave privada
+      ansible.builtin.file:
+        path: "{{ ruta_dkim }}/{{ selector_dkim }}.private"
+        owner: opendkim
+        group: opendkim
+        mode: "0600"
+
+    - name: Configurar las tablas DKIM y los orígenes de confianza
+      ansible.builtin.copy:
+        dest: "/etc/opendkim/{{ item.nombre }}"
+        owner: root
+        group: opendkim
+        mode: "0640"
+        content: "{{ item.contenido }}"
+      loop:
+        - nombre: raiz.keytable
+          contenido: |
+            {{ selector_dkim }}._domainkey.{{ dominio_correo }} {{ dominio_correo }}:{{ selector_dkim }}:{{ ruta_dkim }}/{{ selector_dkim }}.private
+        - nombre: raiz.signingtable
+          contenido: |
+            *@{{ dominio_correo }} {{ selector_dkim }}._domainkey.{{ dominio_correo }}
+        - nombre: raiz.internal
+          contenido: |
+            127.0.0.1
+            ::1
+            10.10.17.10
+            10.10.1.10
+      notify: Reiniciar OpenDKIM
+
+    - name: Configurar el filtro DKIM en loopback
+      ansible.builtin.lineinfile:
+        path: /etc/opendkim.conf
+        regexp: '^\s*{{ item.key }}\s+'
+        line: "{{ item.key }} {{ item.value }}"
+      loop:
+        - {key: Socket, value: "inet:8891@127.0.0.1"}
+        - {key: Mode, value: sv}
+        - {key: KeyTable, value: /etc/opendkim/raiz.keytable}
+        - {key: SigningTable, value: "refile:/etc/opendkim/raiz.signingtable"}
+        - {key: InternalHosts, value: /etc/opendkim/raiz.internal}
+      notify: Reiniciar OpenDKIM
+
+    - name: Validar la sintaxis de OpenDKIM
+      ansible.builtin.command: /usr/sbin/opendkim -n -x /etc/opendkim.conf
+      changed_when: false
+
+    - name: Consultar dominios y filtros actuales de Postfix
+      ansible.builtin.command:
+        argv: ["/usr/sbin/postconf", "-h", "{{ item }}"]
+      loop: [mydestination, smtpd_milters, non_smtpd_milters]
+      register: postfix_actual
+      changed_when: false
+
+    - name: Añadir el dominio local y DKIM a Postfix
+      vars:
+        nueva_entrada: "{{ dominio_correo if item.item == 'mydestination' else milter_dkim }}"
+        lista_actual: "{{ item.stdout.split(',') | map('trim') | reject('equalto', '') | list }}"
+      ansible.builtin.command:
+        argv: ["/usr/sbin/postconf", "-e", "{{ item.item }}={{ (lista_actual + [nueva_entrada]) | join(', ') }}"]
+      loop: "{{ postfix_actual.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: nueva_entrada not in lista_actual
+      notify: Recargar Postfix
+
+    - name: Leer la clave pública DKIM para DNS
+      ansible.builtin.slurp:
+        src: "{{ ruta_dkim }}/{{ selector_dkim }}.txt"
+      register: dkim_publico
+
+    - name: Extraer la clave pública del archivo de zona
+      ansible.builtin.set_fact:
+        raiz_dkim_dns: >-
+          {{ (dkim_publico.content | b64decode | regex_findall('"([^"]+)"') | join('')).split('p=', 1)[1] | trim }}
+
+    - name: Comprobar el formato de la clave pública
+      ansible.builtin.assert:
+        that: raiz_dkim_dns is match('^[A-Za-z0-9+/=]{200,}$')
+
+  handlers:
+    - name: Reiniciar OpenDKIM
+      ansible.builtin.systemd_service:
+        name: opendkim
+        enabled: true
+        state: restarted
+
+    - name: Recargar Postfix
+      ansible.builtin.systemd_service:
+        name: postfix
+        state: reloaded
+
+- name: Publicar SPF, DKIM y DMARC en el DNS interno
+  hosts: xalapa
+  tags: [correo_raiz]
+  vars:
+    raiz_dkim_dns: "{{ hostvars['ben-coa-srv01'].raiz_dkim_dns }}"
+  tasks:
+    - name: Publicar el dominio de correo de laboratorio
+      ansible.builtin.copy:
+        dest: /etc/dnsmasq.d/raiz-correo-lab.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          local=/lab.litoralcafe.mx/
+          host-record=mail.lab.litoralcafe.mx,10.10.17.10
+          mx-host=lab.litoralcafe.mx,mail.lab.litoralcafe.mx,10
+          txt-record=lab.litoralcafe.mx,v=spf1 ip4:10.10.17.10 ip4:10.10.1.10 -all
+          txt-record=raiz2026._domainkey.lab.litoralcafe.mx,v=DKIM1; k=rsa; p={{ raiz_dkim_dns[:180] }},{{ raiz_dkim_dns[180:] }}
+          txt-record=_dmarc.lab.litoralcafe.mx,v=DMARC1; p=quarantine; adkim=s; aspf=s
+      notify: Reiniciar DNS del laboratorio
+
+    - name: Validar configuración de DNS
+      ansible.builtin.command: /usr/sbin/dnsmasq --test
+      changed_when: false
+
+  handlers:
+    - name: Reiniciar DNS del laboratorio
+      ansible.builtin.systemd_service:
+        name: dnsmasq
+        state: restarted

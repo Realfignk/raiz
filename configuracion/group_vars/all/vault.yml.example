@@ -1,0 +1,28 @@
+# Usa credenciales independientes para el entorno de reconstrucción.
+# Cifra el archivo resultante como vault.yml con ansible-vault
+# y conserva su contraseña en el archivo privado local .vault_pass.
+vault_db_pw: ""
+vault_flask_secret_key: ""
+vault_keycloak_admin_pw: ""
+vault_ldap_admin_pw: ""
+vault_monitoreo_cookie_secret: ""
+vault_monitoreo_oidc_secret: ""
+vault_oidc_secret: ""
+vault_portal_prueba_password: ""
+vault_raiz_correo_pruebas:
+  raiz-mail-a: ""  # Hash compatible con /etc/shadow.
+  raiz-mail-b: ""
+vault_raiz_keycloak_automation_secret: ""
+vault_raiz_ldap_bind_hash: ""  # Hash LDAP que corresponde a vault_raiz_ldap_bind_password.
+vault_raiz_ldap_bind_password: ""
+vault_raiz_sso_hash: ""  # Hash LDAP que corresponde a vault_raiz_sso_password.
+vault_raiz_sso_password: ""
+vault_wg_nube_private_key: ""
+vault_wg_nube_public_key: ""
+vault_wg_xal_private_key: ""
+vault_wg_xal_public_key: ""
+vault_win_admin_password: ""
+vault_win_dsrm_password: ""
+vault_zabbix_admin_password: ""
+vault_zabbix_db_pw: ""
+vault_zabbix_prueba_password: ""

@@ -1,0 +1,90 @@
+- name: Diagnosticar las credenciales OIDC de monitoreo
+  hosts: xalapa
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Comparar Vault, Keycloak y el contenedor en ejecución
+      ansible.builtin.shell: |
+        python3 - <<'PY'
+        import json
+        import os
+        import subprocess
+        from urllib.error import HTTPError
+        from urllib.parse import urlencode
+        from urllib.request import Request, urlopen
+
+        def docker(*args):
+            return subprocess.check_output(["docker", *args], text=True)
+
+        def consultar(url, **opciones):
+            with urlopen(Request(url, **opciones), timeout=10) as respuesta:
+                return json.load(respuesta)
+
+        def comprobar():
+            cid = docker("compose", "ps", "-q", "monitoreo-oidc").strip()
+            if not cid:
+                return {"error": "Compose no encuentra monitoreo-oidc en ejecución"}
+
+            config = json.loads(docker("inspect", cid))[0]["Config"]
+            env = dict(linea.split("=", 1) for linea in config["Env"] if "=" in linea)
+            proxy = env.get("OAUTH2_PROXY_CLIENT_SECRET")
+            vault = os.environ["SECRETO_VAULT"]
+            if not proxy or not vault:
+                return {"error": "Falta OAUTH2_PROXY_CLIENT_SECRET en el contenedor o el secreto de Vault está vacío"}
+
+            base = os.environ["KEYCLOAK_LOCAL"].rstrip("/")
+            datos = urlencode({
+                "client_id": "admin-cli",
+                "grant_type": "password",
+                "username": os.environ["ADMIN_USUARIO"],
+                "password": os.environ["ADMIN_CLAVE"],
+            }).encode()
+
+            etapa = "obtener token administrativo"
+            try:
+                token = consultar(base + "/realms/master/protocol/openid-connect/token", data=datos)
+                headers = {"Authorization": "Bearer " + token["access_token"]}
+                etapa = "consultar cliente monitoreo"
+                clientes_url = base + "/admin/realms/litoralcafe/clients"
+                clientes = consultar(clientes_url + "?clientId=monitoreo", headers=headers)
+                cliente = next((c for c in clientes if c["clientId"] == "monitoreo"), None)
+                if cliente is None:
+                    return {"error": "El cliente monitoreo no existe en litoralcafe"}
+
+                resultado = {
+                    "cliente_del_proxy": env.get("OAUTH2_PROXY_CLIENT_ID"),
+                    "habilitado": cliente.get("enabled"),
+                    "cliente_publico": cliente.get("publicClient"),
+                    "autenticador": cliente.get("clientAuthenticatorType"),
+                    "vault_igual_proxy": vault == proxy,
+                }
+                if cliente.get("publicClient") or cliente.get("clientAuthenticatorType") != "client-secret":
+                    return resultado
+
+                etapa = "leer secreto activo"
+                url = clientes_url + "/" + cliente["id"] + "/client-secret"
+                activo = consultar(url, headers=headers).get("value")
+                if not activo:
+                    return {**resultado, "error": "Keycloak no devolvió un secreto activo"}
+                return {**resultado, "vault_igual_keycloak": vault == activo,
+                        "proxy_igual_keycloak": proxy == activo}
+            except HTTPError as error:
+                return {"error": etapa, "http": error.code}
+
+        print(json.dumps(comprobar()))
+        PY
+      args:
+        chdir: /opt/raiz-xalapa
+      environment:
+        KEYCLOAK_LOCAL: "http://127.0.0.1:8080"
+        ADMIN_USUARIO: "admin"
+        ADMIN_CLAVE: "{{ vault_keycloak_admin_pw }}"
+        SECRETO_VAULT: "{{ vault_monitoreo_oidc_secret }}"
+      register: diagnostico
+      changed_when: false
+      no_log: true
+
+    - name: Mostrar únicamente el diagnóstico
+      ansible.builtin.debug:
+        msg: "{{ diagnostico.stdout | from_json }}"

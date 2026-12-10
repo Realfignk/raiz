@@ -1,0 +1,12 @@
+version: 2
+ethernets:
+  ens3:
+    dhcp4: false
+    addresses:
+      - ${ip_address}/16
+    routes:
+      - to: default
+        via: 10.10.0.1
+    nameservers:
+      search: [int.litoralcafe.mx]
+      addresses: [10.10.1.10, 10.10.0.1]

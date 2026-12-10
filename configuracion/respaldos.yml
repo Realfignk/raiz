@@ -1,0 +1,227 @@
+---
+- name: Permitir el flujo privado de respaldos por Xalapa
+  hosts: xalapa
+  tags: [respaldos_nas]
+  tasks:
+    - name: Instalar las reglas específicas del flujo PostgreSQL
+      ansible.builtin.copy:
+        src: files/habilitar-ruta-respaldos.sh
+        dest: /usr/local/sbin/raiz-habilitar-ruta-respaldos
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Reiniciar reglas de respaldo
+
+    - name: Instalar el servicio que aplica las reglas después de Docker
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/raiz-ruta-respaldos.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Permitir a Coatepec consultar PostgreSQL por WireGuard
+          After=docker.service wg-quick@wg0.service
+          Requires=docker.service wg-quick@wg0.service
+          PartOf=docker.service wg-quick@wg0.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/raiz-habilitar-ruta-respaldos
+          RemainAfterExit=yes
+
+          [Install]
+          WantedBy=multi-user.target docker.service wg-quick@wg0.service
+      notify: Reiniciar reglas de respaldo
+
+    - name: Activar el servicio de reenvío para respaldos
+      ansible.builtin.systemd_service:
+        name: raiz-ruta-respaldos.service
+        daemon_reload: true
+        enabled: true
+        state: started
+  handlers:
+    - name: Reiniciar reglas de respaldo
+      ansible.builtin.systemd_service:
+        name: raiz-ruta-respaldos.service
+        daemon_reload: true
+        state: restarted
+
+- name: Programar respaldos verificables del NAS y Azure Blob
+  hosts: coatepec
+  tags: [respaldos_nas]
+  vars:
+    raiz_blob_cuenta: "{{ lookup('ansible.builtin.env', 'RAIZ_BLOB_ACCOUNT') }}"
+    raiz_blob_sas: "{{ lookup('ansible.builtin.env', 'RAIZ_BLOB_SAS') }}"
+  tasks:
+    - name: Comprobar que el destino de Azure está autorizado
+      ansible.builtin.assert:
+        that:
+          - raiz_blob_cuenta is match('^[a-z0-9]{3,24}$')
+          - raiz_blob_sas | length > 40
+      no_log: true
+
+    - name: Identificar el archivo activo de red de Coatepec
+      ansible.builtin.command:
+        argv: [networkctl, --no-pager, --lines=0, status, ens3]
+      register: raiz_estado_red
+      changed_when: false
+      check_mode: false
+
+    - name: Identificar el nombre del archivo networkd
+      ansible.builtin.set_fact:
+        raiz_archivos_networkd: "{{ raiz_estado_red.stdout | regex_findall('Network File: +(?:[^\n]+/)?([a-zA-Z0-9_.-]+[.]network)') }}"
+
+    - name: Comprobar que el enlace de respaldo está administrado por networkd
+      ansible.builtin.assert:
+        that: raiz_archivos_networkd | length == 1
+
+    - name: Crear el directorio de ajustes para la ruta privada
+      ansible.builtin.file:
+        path: "/etc/systemd/network/{{ raiz_archivos_networkd[0] }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Persistir una ruta solo a la IP privada de PostgreSQL
+      ansible.builtin.copy:
+        dest: "/etc/systemd/network/{{ raiz_archivos_networkd[0] }}.d/90-raiz-respaldos.conf"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Route]
+          Destination=10.20.1.10/32
+          Gateway=10.10.1.10
+
+    - name: Consultar la ruta activa a la base de datos
+      ansible.builtin.command:
+        argv: [ip, -4, route, show, exact, 10.20.1.10/32]
+      register: raiz_ruta_postgresql
+      check_mode: false
+      changed_when: false
+
+    - name: Aplicar la ruta privada sin reiniciar la red
+      ansible.builtin.command:
+        argv: [ip, -4, route, replace, 10.20.1.10/32, via, 10.10.1.10, dev, ens3]
+      when: "'via 10.10.1.10 dev ens3' not in raiz_ruta_postgresql.stdout"
+
+    - name: Descargar la clave pública fijada del repositorio de PostgreSQL
+      ansible.builtin.get_url:
+        url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+        dest: /usr/share/keyrings/raiz-postgresql.asc
+        checksum: "sha256:0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76"
+        mode: "0644"
+
+    - name: Limitar el repositorio externo a paquetes seleccionados explícitamente
+      ansible.builtin.copy:
+        dest: /etc/apt/preferences.d/raiz-postgresql
+        mode: "0644"
+        content: |
+          Package: *
+          Pin: origin apt.postgresql.org
+          Pin-Priority: 100
+
+    - name: Configurar el repositorio firmado para el cliente PostgreSQL 16
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/raiz-postgresql.sources
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: https://apt.postgresql.org/pub/repos/apt
+          Suites: {{ ansible_facts.distribution_release }}-pgdg
+          Components: main
+          Signed-By: /usr/share/keyrings/raiz-postgresql.asc
+      register: raiz_repositorio_postgresql
+    - name: Instalar un cliente de la misma versión principal que Azure
+      ansible.builtin.apt:
+        name: postgresql-client-16
+        state: present
+        update_cache: "{{ raiz_repositorio_postgresql.changed }}"
+        cache_valid_time: 3600
+
+    - name: Crear el directorio privado de credenciales de respaldo
+      ansible.builtin.file:
+        path: /etc/raiz-respaldos
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Entregar a pg_dump las credenciales de PostgreSQL
+      ansible.builtin.copy:
+        dest: /etc/raiz-respaldos/pgpass
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          10.20.1.10:5432:trazabilidad:raiz_user:{{ vault_db_pw | replace('\\', '\\\\') | replace(':', '\\:') }}
+      no_log: true
+
+    - name: Guardar el token de escritura del contenedor privado
+      ansible.builtin.copy:
+        dest: /etc/raiz-respaldos/blob.json
+        owner: root
+        group: root
+        mode: "0600"
+        content: "{{ {'cuenta': raiz_blob_cuenta, 'contenedor': 'respaldos-trazabilidad', 'sas': raiz_blob_sas} | to_nice_json }}"
+      no_log: true
+
+    - name: Instalar el proceso de respaldo
+      ansible.builtin.copy:
+        src: files/respaldar-trazabilidad.py
+        dest: /usr/local/sbin/raiz-respaldar-trazabilidad
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Instalar el servicio de respaldo
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/raiz-respaldos.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Respaldar trazabilidad a RAID y Azure Blob
+          After=network-online.target
+          Wants=network-online.target
+          RequiresMountsFor=/srv/nas
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/raiz-respaldar-trazabilidad
+          UMask=0077
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ReadWritePaths=/srv/nas/respaldos_bd
+
+    - name: Instalar el temporizador de respaldo
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/raiz-respaldos.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Respaldar trazabilidad cada seis horas
+
+          [Timer]
+          OnCalendar=*-*-* 00,06,12,18:00:00
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Activar el nuevo temporizador
+      ansible.builtin.systemd_service:
+        name: raiz-respaldos.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Retirar la tarea anterior que podía dejar un respaldo vacío
+      ansible.builtin.cron:
+        name: "Respaldo BD Trazabilidad a NAS"
+        state: absent

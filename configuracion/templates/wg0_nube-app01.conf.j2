@@ -1,0 +1,8 @@
+[Interface]
+Address = 10.255.0.2/24
+ListenPort = 51820
+PrivateKey = {{ vault_wg_nube_private_key }}
+
+[Peer]
+PublicKey = {{ vault_wg_xal_public_key }}
+AllowedIPs = 10.10.0.0/16, 10.255.0.1/32

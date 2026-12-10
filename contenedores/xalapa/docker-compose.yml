@@ -1,0 +1,151 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: hq-xal-idp01
+    restart: always
+    command: start-dev
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: "https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/auth"
+      KC_PROXY_HEADERS: "xforwarded"
+      KC_TRUSTSTORE_PATHS: /opt/keycloak/conf/truststores/raiz-ldap-ca.pem
+    ports:
+      - "8080:8080"
+    volumes:
+      - keycloak_data:/opt/keycloak/data
+      - ./ldap-ca.crt:/opt/keycloak/conf/truststores/raiz-ldap-ca.pem:ro
+
+  zabbix-db:
+    image: postgres:16-alpine
+    container_name: hq-xal-mon-db
+    restart: always
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD}
+      POSTGRES_DB: zabbix
+    volumes:
+      - zbx_pgdata:/var/lib/postgresql/data
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    container_name: hq-xal-mon01
+    restart: always
+    depends_on:
+      - zabbix-db
+    environment:
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD}
+      POSTGRES_DB: zabbix
+    ports:
+      - "10051:10051"
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    container_name: hq-xal-mon-web
+    restart: always
+    depends_on:
+      - zabbix-server
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD}
+      POSTGRES_DB: zabbix
+      PHP_TZ: America/Mexico_City
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - ./zabbix-sso-map.conf:/etc/nginx/http.d/raiz-sso-map.conf:ro
+      - ./zabbix-fastcgi.params:/etc/nginx/fastcgi_params:ro
+    networks:
+      default: {}
+      monitor_sso:
+        ipv4_address: 172.29.238.4
+
+  monitoreo-rutas:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      - zabbix-web
+    configs:
+      - source: monitoreo_nginx
+        target: /etc/nginx/conf.d/default.conf
+    networks:
+      monitor_sso:
+        ipv4_address: 172.29.238.3
+
+  monitoreo-oidc:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5
+    restart: unless-stopped
+    ports:
+      - "10.255.0.1:4180:4180"
+    networks:
+      default: {}
+      monitor_sso:
+        ipv4_address: 172.29.238.2
+    environment:
+      OAUTH2_PROXY_PROVIDER: keycloak-oidc
+      OAUTH2_PROXY_CLIENT_ID: monitoreo
+      OAUTH2_PROXY_CLIENT_SECRET: ${MONITOREO_OIDC_SECRET:?Falta MONITOREO_OIDC_SECRET}
+      OAUTH2_PROXY_COOKIE_SECRET: ${MONITOREO_COOKIE_SECRET:?Falta MONITOREO_COOKIE_SECRET}
+      OAUTH2_PROXY_OIDC_ISSUER_URL: https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/auth/realms/litoralcafe
+      OAUTH2_PROXY_REDIRECT_URL: https://raiz-e00-litoralcafe.northcentralus.cloudapp.azure.com/monitoreo/oauth2/callback
+      OAUTH2_PROXY_PROXY_PREFIX: /monitoreo/oauth2
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_COOKIE_NAME: _raiz_monitoreo
+      OAUTH2_PROXY_COOKIE_PATH: /monitoreo
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_PASS_USER_HEADERS: "true"
+      OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS: "true"
+      OAUTH2_PROXY_SCOPE: "openid profile email"
+      OAUTH2_PROXY_UPSTREAMS: "http://172.29.238.3:8080/"
+
+networks:
+  monitor_sso:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.238.0/29
+
+
+volumes:
+  zbx_pgdata:
+  keycloak_data:
+    name: raiz_keycloak_data
+configs:
+  monitoreo_nginx:
+    content: |
+      server {
+          listen 8080;
+          absolute_redirect off;
+          allow 172.29.238.2;
+          deny all;
+
+          location = /monitoreo/ {
+              return 302 /monitoreo/index_http.php;
+          }
+
+          location = /monitoreo/index.php {
+              return 302 /monitoreo/index_http.php;
+          }
+
+          location = /monitoreo/api_jsonrpc.php { return 404; }
+          location = /monitoreo/setup.php { return 404; }
+
+          location /monitoreo/ {
+              proxy_set_header Host $$host;
+              proxy_set_header X-Raiz-User $$http_x_forwarded_preferred_username;
+              proxy_set_header X-Forwarded-Proto https;
+              proxy_cookie_path / /monitoreo/;
+              proxy_redirect ~^(/(?!monitoreo/).*)$$ /monitoreo$$1;
+              proxy_pass http://172.29.238.4:8080/;
+          }
+
+          location / { return 404; }
+      }
