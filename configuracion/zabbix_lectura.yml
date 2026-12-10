@@ -2,36 +2,22 @@
 - name: Configurar acceso de lectura al monitoreo RAIZ
   hosts: xalapa
   gather_facts: false
-  become: false
   tags: [zabbix_lectura]
-
-  vars:
-    ansible_become: false
-    ansible_connection: httpapi
-    ansible_network_os: community.zabbix.zabbix
-    ansible_host: 127.0.0.1
-    ansible_httpapi_port: 18081
-    ansible_httpapi_use_ssl: false
-    ansible_zabbix_url_path: ""
-    ansible_user: Admin
-    ansible_httpapi_pass: "{{ vault_zabbix_admin_password }}"
-
   tasks:
-    - name: Dar a RAIZ-Lectura acceso de lectura a Zabbix servers
-      community.zabbix.zabbix_usergroup:
-        name: RAIZ-Lectura
-        hostgroup_rights:
-          - host_group: Zabbix servers
-            permission: read-only
-        state: present
+    - name: Instalar el configurador de identidad de RAÍZ
+      ansible.builtin.copy:
+        src: files/raiz-identidad.py
+        dest: /usr/local/sbin/raiz-configurar-identidad
+        owner: root
+        group: root
+        mode: "0755"
 
-    - name: Asociar prueba.portal al grupo de lectura
-      community.zabbix.zabbix_user:
-        username: prueba.portal
-        role_name: User role
-        usrgrps:
-          - RAIZ-Lectura
-        passwd: "{{ vault_zabbix_prueba_password }}"
-        override_passwd: false
-        state: present
+    - name: Aplicar los permisos de prueba.portal por la API local de Zabbix
+      ansible.builtin.command:
+        argv: ["/usr/local/sbin/raiz-configurar-identidad", zabbix-lectura]
+        stdin: >-
+          {{ {'zabbix': vault_zabbix_admin_password,
+              'usuario_local': vault_zabbix_prueba_password} | to_json }}
+      register: zabbix_lectura_resultado
+      changed_when: (zabbix_lectura_resultado.stdout | from_json).cambios | length > 0
       no_log: true

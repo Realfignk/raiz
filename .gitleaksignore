@@ -1,0 +1,2 @@
+# Falso positivo del primer commit. La comparación solo selecciona la VM de Coatepec por su hostname.
+175e19455c51b79e2e7d3f0e4f2c0dd46f19ed5d:aprovisionamiento/local/main.tf:generic-api-key:75

@@ -50,11 +50,12 @@ resource "libvirt_cloudinit_disk" "linux_init" {
 }
 
 resource "libvirt_domain" "linux_vm" {
-  for_each  = local.linux_nodes
-  name      = each.key
-  memory    = each.value.ram
-  vcpu      = each.value.vcpu
-  autostart = true
+  for_each   = local.linux_nodes
+  name       = each.key
+  memory     = each.value.ram
+  vcpu       = each.value.vcpu
+  autostart  = true
+  qemu_agent = true
 
   cpu {
     mode = "host-passthrough"

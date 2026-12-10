@@ -19,3 +19,5 @@ id_rsa
 id_ed25519
 /configuracion/group_vars/all/vault.yml
 /configuracion/group_vars/all/*.vault.yml
+/.raiz/
+/.venv/

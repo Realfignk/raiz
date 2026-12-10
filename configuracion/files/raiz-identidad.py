@@ -158,7 +158,7 @@ def protect_master(access):
         changes.append("bloqueo del acceso administrativo con solo contraseña")
 
 
-def configure_zabbix(password):
+def configure_zabbix(password, local_password=None):
     def api(method, params, access=None):
         payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         result = request(ZBX, "POST", payload, access)
@@ -173,31 +173,45 @@ def configure_zabbix(password):
     def call(method, params):
         return api(method, params, access)
 
+    local = local_password is not None
+    host_group = "Zabbix servers" if local else "RAIZ"
+    user_group = "RAIZ-Lectura" if local else GROUP
+    username = "prueba.portal" if local else USER
+
     try:
-        group = one(call("hostgroup.get", {"output": ["groupid"], "filter": {"name": "RAIZ"}}),
-                    "grupo de hosts RAIZ")["groupid"]
+        group = one(call("hostgroup.get", {"output": ["groupid"], "filter": {"name": host_group}}),
+                    f"grupo de hosts {host_group}")["groupid"]
         rights = [{"id": group, "permission": 2}]
-        groups = call("usergroup.get", {"output": ["usrgrpid"], "filter": {"name": GROUP},
+        groups = call("usergroup.get", {"output": ["usrgrpid"], "filter": {"name": user_group},
                                        "selectHostGroupRights": "extend"})
         if not groups:
-            group_id = call("usergroup.create", {"name": GROUP, "hostgroup_rights": rights})["usrgrpids"][0]
-            changes.append("grupo Zabbix de solo lectura")
+            group_id = call("usergroup.create", {"name": user_group, "hostgroup_rights": rights})["usrgrpids"][0]
+            changes.append(f"grupo Zabbix {user_group} de solo lectura")
         else:
-            existing = one(groups, GROUP)
+            existing = one(groups, user_group)
             group_id = existing["usrgrpid"]
             if existing["hostgroup_rights"] != [{"id": str(group), "permission": "2"}]:
                 call("usergroup.update", {"usrgrpid": group_id, "hostgroup_rights": rights})
-                changes.append("permisos Zabbix del grupo SSO")
+                changes.append(f"permisos Zabbix del grupo {user_group}")
 
-        users = call("user.get", {"output": ["userid"], "filter": {"username": USER}})
+        users = call("user.get", {"output": ["userid", "roleid"], "filter": {"username": username},
+                                  "selectUsrgrps": ["usrgrpid"]})
+        role = one(call("role.get", {"output": ["roleid"], "filter": {"name": "User role"}}),
+                   "rol Zabbix de usuario")["roleid"]
+        membership = {"roleid": role, "usrgrps": [{"usrgrpid": group_id}]}
         if not users:
-            role = one(call("role.get", {"output": ["roleid"], "filter": {"name": "User role"}}),
-                       "rol Zabbix de usuario")["roleid"]
-            call("user.create", {"username": USER, "name": "Prueba", "surname": "SSO RAIZ",
-                                 "passwd": secrets.token_urlsafe(36), "roleid": role,
-                                 "usrgrps": [{"usrgrpid": group_id}]})
-            changes.append("usuario Zabbix de solo lectura para la cuenta LDAP")
+            call("user.create", {"username": username, "name": "Prueba",
+                                 "surname": "Portal RAIZ" if local else "SSO RAIZ",
+                                 "passwd": local_password if local else secrets.token_urlsafe(36), **membership})
+            changes.append(f"usuario Zabbix de solo lectura {username}")
+        elif local:
+            existing = one(users, username)
+            if existing["roleid"] != role or existing["usrgrps"] != membership["usrgrps"]:
+                call("user.update", {"userid": existing["userid"], **membership})
+                changes.append(f"permisos Zabbix de {username}")
 
+        if local:
+            return
         settings = {"http_auth_enabled": 1, "http_login_form": 0, "http_case_sensitive": 1}
         existing = call("authentication.get", {"output": list(settings)})
         if any(int(existing.get(key, 0)) != value for key, value in settings.items()):
@@ -209,11 +223,15 @@ def configure_zabbix(password):
 
 try:
     inputs = json.load(sys.stdin)
-    access, bootstrap_admin = administration(inputs)
-    account = configure_ldap(access, inputs["bind"])
-    configure_zabbix(inputs["zabbix"])
-    if bootstrap_admin:
-        protect_master(bootstrap_admin)
+    if sys.argv[1:] == ["zabbix-lectura"]:
+        configure_zabbix(inputs["zabbix"], inputs["usuario_local"])
+        account = "prueba.portal"
+    else:
+        access, bootstrap_admin = administration(inputs)
+        account = configure_ldap(access, inputs["bind"])
+        configure_zabbix(inputs["zabbix"])
+        if bootstrap_admin:
+            protect_master(bootstrap_admin)
     print(json.dumps({"cambios": changes, "cuenta": account}))
 except (RuntimeError, OSError, ValueError, KeyError) as error:
     sys.exit(str(error))

@@ -1,6 +1,18 @@
 ---
 - name: Base Linux y Docker Engine
   hosts: linux
+  gather_facts: false
+  pre_tasks:
+    - name: Esperar a que SSH esté disponible
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+
+    - name: Esperar a que cloud-init termine de instalar paquetes
+      ansible.builtin.command: cloud-init status --wait
+      timeout: 900
+      changed_when: false
+      when: not ansible_check_mode
+
   tasks:
     - name: Instalar paquetes base y dependencias
       ansible.builtin.apt:
@@ -535,6 +547,12 @@
 
 - name: Configurar Active Directory ad.litoralcafe.mx en Córdoba
   hosts: windows
+  gather_facts: false
+  pre_tasks:
+    - name: Esperar a que Windows termine la instalación y WinRM responda
+      ansible.builtin.wait_for_connection:
+        timeout: 1800
+
   tasks:
     - name: Instalar rol AD-Domain-Services
       ansible.windows.win_feature:

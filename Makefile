@@ -7,6 +7,7 @@ TF_LOCAL := aprovisionamiento/local
 TF_NUBE  := aprovisionamiento/nube
 ANSIBLE  := configuracion
 RAIZ_TEST_PYTHON ?= python3
+RAIZ_TEST_CUENTA ?= $(firstword $(wildcard .raiz/cuentas-prueba.json) $(HOME)/.local/share/raiz-identidad/cuenta-prueba.json)
 
 .PHONY: help init up up-local up-nube config respaldos-config test down down-nube
 
@@ -63,6 +64,7 @@ test:
 	NUBE_IP=$$(tofu -chdir=$(TF_NUBE) output -raw nube_public_ip); \
 	NUBE_FQDN=$$(tofu -chdir=$(TF_NUBE) output -raw nube_public_fqdn); \
 	"$(RAIZ_TEST_PYTHON)" pruebas/ejecutar_rendimiento.py --nube "$$NUBE_IP" --portal "https://$$NUBE_FQDN" \
+		--cuenta "$(RAIZ_TEST_CUENTA)" \
 		--salida "docs/rendimiento/locust-$$(date -u +%Y%m%dT%H%M%SZ).json"
 
 down-nube:
