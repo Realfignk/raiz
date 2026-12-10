@@ -4,10 +4,40 @@ Laboratorio de Grupo Litoral Café con cuatro VM KVM y un portal HTTPS en Azure.
 
 ## Antes de clonar
 
-- Usa un hipervisor **Linux amd64 con KVM/libvirt dedicado**. Las cuatro VM reservan 8 GiB de RAM en total. Deja memoria adicional para el host y espacio para los discos virtuales y las ISO. Ejecuta los comandos desde ese hipervisor, con acceso a `qemu:///system` y un pool de libvirt activo y escribible.
+- Usa un hipervisor **Linux amd64 con KVM/libvirt dedicado**. Ejecuta los comandos desde ese hipervisor, con acceso a `qemu:///system` y un pool de libvirt activo y escribible.
 - Mantén la red de administración del clon separada de la del laboratorio actual. El inventario usa IP fijas en `10.10.0.0/16` y la red Azure usa `10.20.0.0/16`. No deben solaparse con redes a las que necesites acceder desde el controlador. Conserva libre el nombre `raiz-int-net` en el hipervisor.
-- Instala Git, Make, Bash, OpenTofu, Azure CLI, Python 3 con `venv`, cliente OpenSSH, OpenSSL, WireGuard y `genisoimage` con `isoinfo`. Ten a mano la ISO amd64 de evaluación en inglés de Windows Server 2025 con Desktop Experience en el índice 2 y una ISO VirtIO con los controladores `viostor` y `NetKVM` para `2k25/amd64`.
-- Usa credenciales de Azure con permiso para crear y eliminar un grupo de recursos dedicado. Comprueba la cuota de la región para dos vCPU y la disponibilidad de `Standard_B2als_v2`. Escoge una etiqueta DNS nueva en esa región e identifica la IPv4 pública de salida del controlador Ansible para autorizar SSH.
+- Instala Git, Make, Bash, OpenTofu, Azure CLI, Python 3 con `venv`, cliente OpenSSH, OpenSSL, WireGuard y `genisoimage` con `isoinfo`.
+- Usa credenciales de Azure con permiso para crear y eliminar un grupo de recursos dedicado. Comprueba que haya cuota para dos vCPU y que el SKU `Standard_B2als_v2` esté disponible en la región. Escoge un `equipo` y una etiqueta DNS distintos de los del laboratorio actual e identifica la IPv4 pública de salida del controlador Ansible para autorizar SSH.
+- Para clonar desde un repositorio privado, acepta la invitación del propietario y autentícate con tu propia cuenta de GitHub. [Invitar colaboradores](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/repository-access-and-collaboration/inviting-collaborators-to-a-personal-repository)
+
+### Recursos para un primer despliegue
+
+| Entorno | RAM | CPU | Disco |
+| --- | ---: | --- | --- |
+| Cuatro VM locales, según el código | 8 GiB | 6 vCPU asignadas | 85 GiB de capacidad virtual, incluidos 10 GiB para los dos discos del RAID |
+| Hipervisor dedicado para una prueba de levantamiento | 12 GiB | 4 núcleos x86-64 con Intel VT-x o AMD-V | 100 GiB libres para los discos y los medios de instalación |
+| Azure, aprovisionado por separado | 4 GiB | 2 vCPU | SSD administrado de SO de 30 GiB en el despliegue de referencia, más Azure Blob |
+
+La fila del hipervisor es una estimación para una prueba corta sin carga adicional ni un segundo laboratorio simultáneo. Las 6 vCPU de las VM pueden compartir los núcleos del anfitrión. Los 8 GiB asignados a las VM no incluyen la memoria que necesita Linux. [Tamaño de VM de Azure](https://learn.microsoft.com/azure/virtual-machines/sizes/general-purpose/basv2-series)
+
+### Imágenes y rutas
+
+Solo hay que obtener manualmente las dos ISO de Córdoba. Guárdalas **en el hipervisor, fuera del clon**, bajo un directorio accesible para libvirt, por ejemplo `/var/lib/libvirt/images/raiz-iso/`. Los nombres de archivo son ejemplos. Si conservas otro nombre o ubicación, pon la ruta absoluta real en `aprovisionamiento/local/terraform.tfvars`.
+
+| Imagen | Cómo se obtiene | Ruta de ejemplo en el hipervisor |
+| --- | --- | --- |
+| Debian 13 amd64 GenericCloud | OpenTofu descarga la [imagen QCOW2 oficial](https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2) en el pool de libvirt. | Automática |
+| Windows Server 2025 | Descarga la [ISO de evaluación amd64 en inglés (Estados Unidos)](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2025). La instalación desatendida selecciona el índice 2, que debe corresponder a Desktop Experience. | `/var/lib/libvirt/images/raiz-iso/Windows-Server-2025.iso` |
+| Controladores VirtIO | Descarga la [ISO estable de VirtIO](https://github.com/virtio-win/virtio-win-pkg-scripts#readme) con `viostor` y `NetKVM` para `2k25/amd64`. | `/var/lib/libvirt/images/raiz-iso/virtio-win.iso` |
+| Respuesta de instalación de Córdoba | OpenTofu la genera con las credenciales de este clon. Usa una ruta libre en un directorio escribible por el usuario que ejecuta OpenTofu. | `/var/lib/libvirt/images/raiz-iso/ben-cor-dc01-unattend.iso` |
+
+```hcl
+win2025_iso_path      = "/var/lib/libvirt/images/raiz-iso/Windows-Server-2025.iso"
+virtio_iso_path       = "/var/lib/libvirt/images/raiz-iso/virtio-win.iso"
+win_unattend_iso_path = "/var/lib/libvirt/images/raiz-iso/ben-cor-dc01-unattend.iso"
+```
+
+La VM de Azure usa Debian 12 del catálogo de Azure. Compose descarga las imágenes de contenedor y construye el portal desde el código. Estos archivos no se suben a GitHub.
 
 ## Configuración del clon
 
