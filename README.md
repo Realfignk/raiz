@@ -108,7 +108,20 @@ Confirma que estás en el clon de prueba y que sus estados locales apuntan al hi
 
 - En el laboratorio existente se verificaron el portal, SSO y MFA, monitoreo con alertas, correo, el NAS y los respaldos con restauración.
 - Coatepec se reconstruyó por separado en una VM Debian 13 desechable. Se verificaron Samba, la segunda ejecución sin cambios y el montaje por UUID tras reiniciar.
-- La validación aislada de `make up` dos veces y `make down` se realizó con proveedores simulados. El ciclo integral con recursos reales queda por ejecutar en un hipervisor independiente con capacidad suficiente.
+- En un clon nuevo del commit `42e6c18`, `make up` creó 16 recursos locales y 11 en Azure. Ansible terminó sin fallos en los cinco nodos y Zabbix recibió métricas de todos.
+
+### Tiempos medidos en el hipervisor de prueba
+
+Pruebas del 10 de diciembre de 2026. Los tiempos dependen del equipo, la red y las descargas.
+
+| Operación | Tiempo | Resultado |
+| --- | ---: | --- |
+| Primer `make up` desde el clon nuevo | 38 min 02.86 s | Cuatro VM locales y Azure. Cinco nodos con métricas en Zabbix. |
+| Segundo `make up` del ensayo anterior | 3 min 02.62 s | Ansible terminó sin cambios ni fallos. |
+| `make down` del ensayo anterior | 1 min 58.53 s | Se eliminaron 16 recursos locales y 11 de Azure. |
+| Falla reversible de IMAP en Coatepec | 8.60 s | Desde la orden de parada de Dovecot hasta abrir el buzón en modo de lectura. |
+
+En la prueba de IMAP, Zabbix detectó la falla en 7.68 s desde la orden de parada. Abrir el buzón tomó 0.91 s desde la orden de arranque y Zabbix volvió a OK 10.44 s después de esa orden. El ensayo midió la recuperación del servicio en una VM existente.
 
 ## Registrar la prueba de reconstrucción
 
