@@ -109,3 +109,11 @@ Confirma que estás en el clon de prueba y que sus estados locales apuntan al hi
 - En el laboratorio existente se verificaron el portal, SSO y MFA, monitoreo con alertas, correo, el NAS y los respaldos con restauración.
 - Coatepec se reconstruyó por separado en una VM Debian 13 desechable. Se verificaron Samba, la segunda ejecución sin cambios y el montaje por UUID tras reiniciar.
 - La validación aislada de `make up` dos veces y `make down` se realizó con proveedores simulados. El ciclo integral con recursos reales queda por ejecutar en un hipervisor independiente con capacidad suficiente.
+
+## Registrar la prueba de reconstrucción
+
+1. Graba desde un clon limpio y registra el commit y la hora antes de `make up`. Conserva la duración del comando y la hora en que el portal responde y aparecen los cinco nodos activos en Zabbix. Mantén las credenciales fuera de la grabación.
+2. Mide un segundo `make up` desde el mismo clon. Guarda el resumen de cambios de OpenTofu y Ansible. Si ensayas una falla, registra la hora de detección y la primera comprobación funcional satisfactoria.
+3. Guarda el reporte de costos y el inventario de Azure del clon antes de medir `make down`. Comprueba después que desaparecieron las cuatro VM locales y el grupo de recursos del clon.
+
+La evidencia de rendimiento ya disponible incluye los [datos de Locust y Zabbix](docs/rendimiento/locust-zabbix-2026-12-10.json) y su [gráfica](docs/rendimiento/locust-zabbix-2026-12-10.png).
