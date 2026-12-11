@@ -134,12 +134,23 @@
           Components: main
           Signed-By: /usr/share/keyrings/raiz-postgresql.asc
       register: raiz_repositorio_postgresql
+
+    - name: Consultar el candidato de APT para PostgreSQL 16
+      ansible.builtin.command:
+        argv: [apt-cache, policy, postgresql-client-16]
+      environment:
+        LC_ALL: C
+      register: raiz_candidato_postgresql
+      check_mode: false
+      changed_when: false
+
     - name: Instalar un cliente de la misma versión principal que Azure
       ansible.builtin.apt:
         name: postgresql-client-16
         state: present
-        update_cache: "{{ raiz_repositorio_postgresql.changed }}"
-        cache_valid_time: 3600
+        update_cache: >-
+          {{ raiz_repositorio_postgresql.changed or
+             not (raiz_candidato_postgresql.stdout is search('(?m)^ *Candidate: [0-9]')) }}
 
     - name: Crear el directorio privado de credenciales de respaldo
       ansible.builtin.file:
